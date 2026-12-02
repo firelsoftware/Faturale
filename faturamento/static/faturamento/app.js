@@ -19,8 +19,8 @@ const inicioAno = () => hoje().slice(0, 5) + '01-01';
 const lerValor = (t) => { t = String(t).trim(); return t.includes(',') ? Number(t.replace(/\./g, '').replace(',', '.')) : Number(t); };
 const valorBR = (v) => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const PERFIS = { publico: 'Consulta sem login', faturista: 'Faturista / XML', supervisora: 'Supervisora', coordenadora: 'Coordenadora', diretor: 'Diretor', ti: 'TI' };
-// Quem é TI aparece como faturista (a permissão continua a de TI; na aba Usuários aparece "TI")
-const rotuloPerfil = (p) => PERFIS[p === 'ti' ? 'faturista' : p];
+// A conta de TI aparece como "Faturista / Dev" para todos (as permissões continuam as de TI)
+const rotuloPerfil = (p) => (p === 'ti' ? 'Faturista / Dev' : PERFIS[p]);
 const STATUS = { lancado: 'Lançado', conferido: 'Conferido', devolvido: 'Devolvido' };
 const XML = { enviado: 'XML enviado', pendente: 'XML pendente', na: 'Sem XML' };
 const FUNCOES = { faturamento: 'Fatura', xml: 'XML', ambos: 'Fatura e XML' };
@@ -1877,9 +1877,9 @@ async function gestaoUsuarios() {
     <div class="cartao">
     <h2>Usuários <button class="btn btn-primario btn-mini" id="novo-usuario">Novo usuário</button></h2>
     <div class="tabela-caixa"><table><thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Função</th><th>Situação</th><th>Criado em</th><th></th></tr></thead>
-    <tbody>${usuarios.map((u) => `<tr data-id="${u.id}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.login)}</td><td>${['ti', 'diretor'].includes(estado.usuario.perfil) ? PERFIS[u.perfil] : rotuloPerfil(u.perfil)}</td><td>${u.perfil === 'faturista' ? FUNCOES[u.funcao] : '—'}</td>
+    <tbody>${usuarios.map((u) => `<tr data-id="${u.id}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.login)}</td><td>${rotuloPerfil(u.perfil)}</td><td>${u.perfil === 'faturista' ? FUNCOES[u.funcao] : '—'}</td>
       <td><span class="selo ${u.ativo ? 'conferido' : 'devolvido'}">${u.ativo ? 'Ativo' : 'Inativo'}</span>${u.trocar_senha ? ' <span class="selo lancado" title="Ainda não criou a própria senha">senha inicial</span>' : ''}</td><td>${dataBR(u.criado_em.slice(0, 10))}</td>
-      <td><div class="acoes">${perfis.includes(u.perfil) ? '<button class="btn btn-claro btn-mini" data-editar>Editar</button>' : ''}${podeExcluir(u) ? '<button class="btn btn-perigo btn-mini" data-excluir>Excluir</button>' : ''}</div></td></tr>`).join('')}</tbody></table></div></div>`;
+      <td><div class="acoes">${perfis.includes(u.perfil) && (u.perfil !== 'ti' || u.id === estado.usuario.id) ? '<button class="btn btn-claro btn-mini" data-editar>Editar</button>' : ''}${u.perfil !== 'ti' && podeExcluir(u) ? '<button class="btn btn-perigo btn-mini" data-excluir>Excluir</button>' : ''}</div></td></tr>`).join('')}</tbody></table></div></div>`;
 
   $('.cadastros-pendentes')?.addEventListener('click', tentar(async (e) => {
     const linha = e.target.closest('.pendente');

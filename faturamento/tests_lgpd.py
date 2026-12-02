@@ -178,3 +178,33 @@ class LgpdTests(TestCase):
         call_command('descartar_dados', '--executar', stdout=out)
         self.assertIn('Nenhum prazo informado', out.getvalue())
         self.assertEqual(Mensagem.objects.count(), 1)
+
+
+@override_settings(FATURALE_MODO_DEMO=False)
+class ContaTiTests(TestCase):
+    """Ninguém muda, exclui ou redefine a senha da conta de TI, nem a diretoria."""
+    def setUp(self):
+        cache.clear()
+        mk = lambda login, perfil: Usuario.objects.create_user(login, password='Senha-Forte-123', first_name=login.title() + ' X',
+                                                                perfil=perfil, trocar_senha=False)
+        self.ti, self.dir, self.coord = mk('fabricio.alves', 'ti'), mk('leandro', 'diretor'), mk('thalita', 'coordenadora')
+
+    def put(self, pk, dados):
+        return self.client.put(f'/api/usuarios/{pk}', json.dumps(dados), content_type='application/json')
+
+    def test_diretoria_e_coordenacao_nao_mexem_na_conta_ti(self):
+        for quem in (self.dir, self.coord):
+            self.client.force_login(quem)
+            self.assertEqual(self.put(self.ti.id, {'nome': 'X Y', 'perfil': 'faturista', 'ativo': True}).status_code, 403)
+            self.assertEqual(self.put(self.ti.id, {'nome': 'X Y', 'perfil': 'ti', 'ativo': True, 'redefinir': True}).status_code, 403)
+            self.assertEqual(self.client.delete(f'/api/usuarios/{self.ti.id}').status_code, 403)
+        self.ti.refresh_from_db()
+        self.assertEqual((self.ti.perfil, self.ti.is_active, self.ti.check_password('Senha-Forte-123')), ('ti', True, True))
+
+    def test_ti_nao_muda_o_proprio_perfil_mas_muda_o_nome(self):
+        self.client.force_login(self.ti)
+        self.assertEqual(self.put(self.ti.id, {'nome': 'Fabrício Alves', 'perfil': 'diretor', 'ativo': True}).status_code, 403)
+        self.assertEqual(self.put(self.ti.id, {'nome': 'Fabrício Alves', 'perfil': 'ti', 'ativo': True}).status_code, 200)
+        self.ti.refresh_from_db()
+        self.assertEqual((self.ti.perfil, self.ti.first_name), ('ti', 'Fabrício Alves'))
+        self.assertEqual(self.client.get('/api/meus-dados').json()['conta']['perfil'], 'Faturista / Dev')

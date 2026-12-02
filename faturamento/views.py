@@ -435,6 +435,13 @@ def usuario(request, pk):
         return erro('Não encontrado.', 404)
     d = request.dados
     permitidos = perfis_que_pode_criar(request.user)
+    # Conta de TI: ninguém altera, exclui ou redefine a senha (nem a diretoria). A própria pessoa só muda o nome.
+    if alvo.perfil == 'ti' and alvo != request.user:
+        return erro('Essa conta não pode ser alterada.', 403)
+    if alvo.perfil == 'ti' and request.method == 'PUT':
+        if d.get('perfil', 'ti') != 'ti' or not d.get('ativo', True):
+            return erro('O perfil dessa conta não pode ser alterado.', 403)
+        permitidos = list(permitidos) + ['ti']
     if request.method == 'DELETE':
         # TI, coordenação (Thalita), supervisão (Larissa) e diretoria excluem cadastros
         if request.user.perfil not in ('coordenadora', 'supervisora', 'diretor', 'ti'):
@@ -1862,7 +1869,7 @@ def solicitacao_json(s, com_titular=False):
 def meus_dados_json(u):
     return {
         'conta': {'nome': u.nome, 'usuario': u.username, 'email': u.email,
-                  'perfil': 'Faturista / XML (com acesso de TI)' if u.perfil == 'ti' else u.get_perfil_display(),
+                  'perfil': 'Faturista / Dev' if u.perfil == 'ti' else u.get_perfil_display(),
                   'funcao': u.get_funcao_display(), 'cadastro_em': _dt(u.date_joined), 'ultimo_acesso': _dt(u.last_login)},
         'contagem': {'lotes': Lote.objects.filter(faturista=u).count(),
                      'envios_xml': EnvioXml.objects.filter(responsavel=u).count(),
@@ -1984,6 +1991,8 @@ def usuario_anonimizar(request, pk):
         return erro('Você não pode anonimizar a própria conta.')
     if alvo.username.startswith('removido.'):
         return erro('Essa conta já foi anonimizada.')
+    if alvo.perfil == 'ti':
+        return erro('Essa conta não pode ser alterada.', 403)
     anonimizar_usuario(alvo)
     log.info('conta anonimizada usuario_id=%s por_id=%s', alvo.id, request.user.id)
     return JsonResponse({'ok': True})
