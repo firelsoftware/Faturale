@@ -1861,7 +1861,8 @@ def solicitacao_json(s, com_titular=False):
 
 def meus_dados_json(u):
     return {
-        'conta': {'nome': u.nome, 'usuario': u.username, 'email': u.email, 'perfil': u.get_perfil_display(),
+        'conta': {'nome': u.nome, 'usuario': u.username, 'email': u.email,
+                  'perfil': 'Faturista / XML (com acesso de TI)' if u.perfil == 'ti' else u.get_perfil_display(),
                   'funcao': u.get_funcao_display(), 'cadastro_em': _dt(u.date_joined), 'ultimo_acesso': _dt(u.last_login)},
         'contagem': {'lotes': Lote.objects.filter(faturista=u).count(),
                      'envios_xml': EnvioXml.objects.filter(responsavel=u).count(),

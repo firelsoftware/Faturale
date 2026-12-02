@@ -19,6 +19,8 @@ const inicioAno = () => hoje().slice(0, 5) + '01-01';
 const lerValor = (t) => { t = String(t).trim(); return t.includes(',') ? Number(t.replace(/\./g, '').replace(',', '.')) : Number(t); };
 const valorBR = (v) => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const PERFIS = { publico: 'Consulta sem login', faturista: 'Faturista / XML', supervisora: 'Supervisora', coordenadora: 'Coordenadora', diretor: 'Diretor', ti: 'TI' };
+// Quem é TI aparece como faturista (a permissão continua a de TI; na aba Usuários aparece "TI")
+const rotuloPerfil = (p) => PERFIS[p === 'ti' ? 'faturista' : p];
 const STATUS = { lancado: 'Lançado', conferido: 'Conferido', devolvido: 'Devolvido' };
 const XML = { enviado: 'XML enviado', pendente: 'XML pendente', na: 'Sem XML' };
 const FUNCOES = { faturamento: 'Fatura', xml: 'XML', ambos: 'Fatura e XML' };
@@ -385,13 +387,13 @@ async function entrar() {
   contarNaoLidas();
   if (u.trocarSenha) {
     $('#nome-usuario').textContent = u.nome;
-    $('#perfil-usuario').textContent = PERFIS[u.perfil];
+    $('#perfil-usuario').textContent = rotuloPerfil(u.perfil);
     $('#abas').innerHTML = '';
     $('#conteudo').innerHTML = '';
     return trocarSenha(true);
   }
   $('#nome-usuario').textContent = u.nome;
-  $('#perfil-usuario').textContent = PERFIS[u.perfil];
+  $('#perfil-usuario').textContent = rotuloPerfil(u.perfil);
   $('#abas').innerHTML = u.abas.map((a) => `<button class="aba" data-aba="${a}">${icone(a)}${NOMES_ABAS[a]}</button>`).join('');
   await carregarListas();
   const salva = location.hash.slice(1);
@@ -566,7 +568,7 @@ const listarConversas = tentarChat(async () => {
     : ('Notification' in window && Notification.permission === 'denied' ? '<p class="chat-avisos negado">Avisos bloqueados no navegador. Para ligar: clique no cadeado ao lado do endereço → Notificações → Permitir.</p>' : '');
   $('#chat-corpo').innerHTML = faixaAvisos + `<ul class="chat-lista">${lista.map((c) => `<li data-com="${c.chave}" data-nome="${esc(c.nome)}">
       <span class="avatar ${c.chave === 'equipe' ? 'equipe' : ''}">${c.chave === 'equipe' ? '👥' : esc(c.nome[0])}</span>
-      <div><b>${esc(c.nome)}</b><small>${c.ultima ? `${c.ultima.minha ? 'Você' : esc(c.ultima.autor.split(' ')[0])}: ${esc(c.ultima.texto.slice(0, 60))}` : (c.perfil ? PERFIS[c.perfil] : 'Recados para todo mundo')}</small></div>
+      <div><b>${esc(c.nome)}</b><small>${c.ultima ? `${c.ultima.minha ? 'Você' : esc(c.ultima.autor.split(' ')[0])}: ${esc(c.ultima.texto.slice(0, 60))}` : (c.perfil ? rotuloPerfil(c.perfil) : 'Recados para todo mundo')}</small></div>
       ${c.naoLidas ? `<span class="chat-conta">${c.naoLidas}</span>` : ''}</li>`).join('')}</ul>`;
   contarNaoLidas();
 });
@@ -1283,12 +1285,11 @@ async function telaInicio() {
   const metricas = () => {
     const rows = doPeriodo();
     const total = rows.reduce((s, l) => s + l.valor_total, 0), guias = rows.reduce((s, l) => s + (l.qtd_guias || 0), 0);
-    const devolvidos = rows.filter((l) => l.status === 'devolvido').length, xmlPend = rows.filter((l) => l.xml === 'pendente').length;
+    const devolvidos = rows.filter((l) => l.status === 'devolvido').length;
     const card = (ic, rot, val, dica, cls = '') => `<article class="vg-metrica ${cls}"><span class="vg-ic">${icone(ic)}</span><small>${rot}</small><b>${val}</b><span>${dica}</span></article>`;
     $('#vg-metricas').innerHTML = card('dinheiro', 'Produção do período', moeda(total), `${num(rows.length)} lote(s)`)
       + card('guias', 'Guias lançadas', num(guias), vg.periodo === 'todos' ? 'desde o início' : nomeMes(vg.periodo))
-      + card('alerta', 'Devolvidos', num(devolvidos), devolvidos ? 'precisam de correção' : 'nenhum lote devolvido', devolvidos ? 'atencao' : '')
-      + card('xml', 'XML pendente', num(xmlPend), xmlPend ? 'lotes sem XML enviado' : 'tudo em dia', xmlPend ? 'atencao' : '');
+      + card('alerta', 'Devolvidos', num(devolvidos), devolvidos ? 'precisam de correção' : 'nenhum lote devolvido', devolvidos ? 'atencao' : '');
     // Semanas do mês (1–7, 8–14, 15–21, 22–28, 29–31)
     const sem = [0, 0, 0, 0, 0];
     rows.forEach((l) => { sem[Math.min(4, Math.floor((Number((l.data_lancamento || '').slice(8, 10)) - 1) / 7))] += l.valor_total; });
@@ -1301,10 +1302,10 @@ async function telaInicio() {
     const rows = filtrados(), paginas = Math.max(1, Math.ceil(rows.length / POR_PAGINA));
     vg.pagina = Math.min(vg.pagina, paginas);
     const fatia = rows.slice((vg.pagina - 1) * POR_PAGINA, vg.pagina * POR_PAGINA);
-    $('#vg-tabela').innerHTML = `<div class="tabela-caixa"><table><thead><tr><th>Lote</th><th>Convênio / unidade</th><th>Data</th><th class="num">Guias</th><th class="num">Valor</th><th>Situação</th><th>XML</th><th></th></tr></thead>
+    $('#vg-tabela').innerHTML = `<div class="tabela-caixa"><table><thead><tr><th>Lote</th><th>Convênio / unidade</th><th>Data</th><th class="num">Guias</th><th class="num">Valor</th><th>Situação</th><th></th></tr></thead>
       <tbody>${fatia.map((l) => `<tr><td><b>${esc(l.numero_lote)}</b></td><td>${esc(l.convenio)}${l.unidade ? `<br><small class="apagado">${esc(l.unidade)}</small>` : ''}</td><td>${dataBR(l.data_lancamento)}</td>
-        <td class="num">${num(l.qtd_guias)}</td><td class="num">${moeda(l.valor_total)}</td><td><span class="selo ${l.status}">${STATUS[l.status]}</span></td><td><span class="selo xml-${l.xml}">${XML[l.xml]}</span></td>
-        <td><button class="btn btn-claro btn-mini" data-vg-lote="${l.id}">Detalhes</button></td></tr>`).join('') || '<tr><td colspan="8" class="vazio">Nenhum lote encontrado. Ajuste os filtros ou lance uma nova produção.</td></tr>'}</tbody></table></div>
+        <td class="num">${num(l.qtd_guias)}</td><td class="num">${moeda(l.valor_total)}</td><td><span class="selo ${l.status}">${STATUS[l.status]}</span></td>
+        <td><button class="btn btn-claro btn-mini" data-vg-lote="${l.id}">Detalhes</button></td></tr>`).join('') || '<tr><td colspan="7" class="vazio">Nenhum lote encontrado. Ajuste os filtros ou lance uma nova produção.</td></tr>'}</tbody></table></div>
       <div class="vg-rodape"><span class="apagado">${rows.length ? `Mostrando ${(vg.pagina - 1) * POR_PAGINA + 1}–${Math.min(vg.pagina * POR_PAGINA, rows.length)} de ${rows.length} lote(s)` : '0 lotes'}</span>
         <span class="vg-paginas"><button class="btn btn-claro btn-mini" data-vg-pag="-1" ${vg.pagina === 1 ? 'disabled' : ''}>‹</button> ${vg.pagina} / ${paginas} <button class="btn btn-claro btn-mini" data-vg-pag="1" ${vg.pagina === paginas ? 'disabled' : ''}>›</button></span></div>`;
   };
@@ -1321,7 +1322,7 @@ async function telaInicio() {
     if (!b) return;
     const l = meus.find((x) => String(x.id) === b.dataset.vgLote);
     modal(`<h2>Lote ${esc(l.numero_lote)}</h2><dl class="md-lista">${[['Convênio', l.convenio], ['Unidade', l.unidade || '—'], ['Competência', l.competencia || '—'], ['Lançado em', dataBR(l.data_lancamento)],
-      ['Guias', num(l.qtd_guias)], ['Valor', moeda(l.valor_total)], ['Situação', STATUS[l.status]], ['XML', XML[l.xml]], ['Lançado por', l.lancado_por || '—']].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+      ['Guias', num(l.qtd_guias)], ['Valor', moeda(l.valor_total)], ['Situação', STATUS[l.status]], ['Lançado por', l.lancado_por || '—']].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
       ${l.observacao ? `<p class="conv-obs">${esc(l.observacao)}</p>` : ''}
       <div class="rodape">${l.arquivo ? `<a class="btn btn-claro" href="/api/lotes/${l.id}/pdf" target="_blank" rel="noopener">Ver PDF</a>` : ''}<button type="button" class="btn btn-primario" data-fechar>Fechar</button></div>`);
   });
@@ -1329,8 +1330,8 @@ async function telaInicio() {
     const rows = filtrados();
     if (!rows.length) return avisar('Não há lotes para exportar com esses filtros.', true);
     const cel = (v) => `"${String(v ?? '').replace(/^[=+@\-\t\r]/, "'$&").replace(/"/g, '""')}"`;
-    const linhas = [['Lote', 'Convênio', 'Unidade', 'Data', 'Guias', 'Valor', 'Situação', 'XML'],
-      ...rows.map((l) => [l.numero_lote, l.convenio, l.unidade, dataBR(l.data_lancamento), l.qtd_guias, l.valor_total.toFixed(2).replace('.', ','), STATUS[l.status], XML[l.xml]])];
+    const linhas = [['Lote', 'Convênio', 'Unidade', 'Data', 'Guias', 'Valor', 'Situação'],
+      ...rows.map((l) => [l.numero_lote, l.convenio, l.unidade, dataBR(l.data_lancamento), l.qtd_guias, l.valor_total.toFixed(2).replace('.', ','), STATUS[l.status]])];
     const url = URL.createObjectURL(new Blob([`\uFEFF${linhas.map((r) => r.map(cel).join(';')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' }));
     const a = Object.assign(document.createElement('a'), { href: url, download: `meus-lotes-${vg.periodo}.csv` });
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
@@ -1876,7 +1877,7 @@ async function gestaoUsuarios() {
     <div class="cartao">
     <h2>Usuários <button class="btn btn-primario btn-mini" id="novo-usuario">Novo usuário</button></h2>
     <div class="tabela-caixa"><table><thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Função</th><th>Situação</th><th>Criado em</th><th></th></tr></thead>
-    <tbody>${usuarios.map((u) => `<tr data-id="${u.id}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.login)}</td><td>${PERFIS[u.perfil]}</td><td>${u.perfil === 'faturista' ? FUNCOES[u.funcao] : '—'}</td>
+    <tbody>${usuarios.map((u) => `<tr data-id="${u.id}"><td><b>${esc(u.nome)}</b></td><td>${esc(u.login)}</td><td>${['ti', 'diretor'].includes(estado.usuario.perfil) ? PERFIS[u.perfil] : rotuloPerfil(u.perfil)}</td><td>${u.perfil === 'faturista' ? FUNCOES[u.funcao] : '—'}</td>
       <td><span class="selo ${u.ativo ? 'conferido' : 'devolvido'}">${u.ativo ? 'Ativo' : 'Inativo'}</span>${u.trocar_senha ? ' <span class="selo lancado" title="Ainda não criou a própria senha">senha inicial</span>' : ''}</td><td>${dataBR(u.criado_em.slice(0, 10))}</td>
       <td><div class="acoes">${perfis.includes(u.perfil) ? '<button class="btn btn-claro btn-mini" data-editar>Editar</button>' : ''}${podeExcluir(u) ? '<button class="btn btn-perigo btn-mini" data-excluir>Excluir</button>' : ''}</div></td></tr>`).join('')}</tbody></table></div></div>`;
 
