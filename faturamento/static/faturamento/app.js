@@ -1619,6 +1619,9 @@ const TAGS = [
   ['precisa_guia', 'Precisa de nº da guia', 'Sem nº da guia'],
   ['precisa_senha', 'Precisa de senha', 'Sem senha'],
 ];
+// Portal diário: prazo em texto livre que vale todo dia (ex.: "diário até as 17h", "até as 17h (dias úteis)")
+const ehDiario = (c) => c.prazo_tipo === 'livre' && /di[áa]ri|dias? [úu]te|todo(s os)? dia|at[ée] [àa]s? \d/i.test(c.prazo_texto || '');
+const vaiHoje = (c) => c.aberto_hoje || (ehDiario(c) && ![0, 6].includes(new Date().getDay()));
 const prazoOper = (c) => (c.sem_vencimento ? '<span class="tag prazo">Sem vencimento</span>'
   : c.prazo_operadora ? `<span class="tag prazo" title="Prazo da operadora">Prazo: ${c.prazo_operadora} dias</span>` : '');
 function etiquetas(c) {
@@ -1642,12 +1645,15 @@ function telaConvenios() {
     const lista = estado.convenios.filter((c) => c.ativo
       && (!termo || c.nome.toLowerCase().includes(termo) || (c.particularidades || '').toLowerCase().includes(termo))
       && (!s.pessoa || c.faturista_id === Number(s.pessoa) || c.xml_id === Number(s.pessoa))
-      && (!s.tag || (s.tag === 'vazio' ? TAGS.every(([k]) => c[k] == null) && !c.particularidades : c[s.tag] === true)));
+      && (!s.tag || (s.tag === 'vazio' ? TAGS.every(([k]) => c[k] == null) && !c.particularidades
+        : s.tag === 'diario' ? ehDiario(c) : s.tag === 'hoje' ? vaiHoje(c) : c[s.tag] === true)));
     const semInfo = estado.convenios.filter((c) => c.ativo && TAGS.every(([k]) => c[k] == null) && !c.particularidades).length;
     corpo = `<div class="cartao">
       <div class="filtros">
         <div class="campo"><label>Buscar</label><input id="cv-busca" value="${esc(s.busca)}" placeholder="Convênio ou texto das observações"></div>
         <div class="campo"><label>Mostrar</label><select id="cv-tag"><option value="">Todos</option>
+          <option value="hoje" ${s.tag === 'hoje' ? 'selected' : ''}>Vai hoje (portal aberto hoje)</option>
+          <option value="diario" ${s.tag === 'diario' ? 'selected' : ''}>Diários</option>
           ${TAGS.map(([k, sim]) => `<option value="${k}" ${s.tag === k ? 'selected' : ''}>${sim}</option>`).join('')}
           <option value="vazio" ${s.tag === 'vazio' ? 'selected' : ''}>Sem particularidades informadas</option></select></div>
         <div class="campo ${eu.publico ? 'oculto' : ''}"><label>Pessoa</label><select id="cv-pessoa">${opcoesPessoa(s.pessoa, 'Todas')}</select></div>
@@ -1662,7 +1668,7 @@ function telaConvenios() {
           ${(c.faq || []).length ? `<div class="faq">${c.faq.slice(-3).map((f) => `<div class="faq-item"><p class="faq-p">${esc(f.pergunta)}</p><p class="faq-r">${esc(f.resposta).replace(/\n/g, '<br>')}</p></div>`).join('')}
             ${c.faq.length > 3 ? `<button class="link-faq" data-duvida>Ver as ${c.faq.length} perguntas e respostas</button>` : ''}</div>` : ''}
           <footer>${eu.publico ? '' : `<span>Fatura: ${c.faturista ? esc(c.faturista) : ninguem}</span><span>XML: ${c.tem_xml ? (c.responsavel_xml ? esc(c.responsavel_xml) : ninguem) : 'sem XML'}</span>`}
-            <span>Portal: ${c.prazo_texto ? esc(c.prazo_texto) : ninguem}${c.aberto_hoje ? ' <span class="selo conferido">aberto hoje</span>' : ''}</span></footer>
+            <span>Portal: ${c.prazo_texto ? esc(c.prazo_texto) : ninguem}${vaiHoje(c) ? ' <span class="selo conferido">aberto hoje</span>' : ''}</span></footer>
         </article>`).join('') || '<div class="vazio">Nenhum convênio nesse filtro.</div>'}</div></div>`;
   } else {
     const ordenar = (l) => [...l].sort((x, y) => y.aberto_hoje - x.aberto_hoje || x.nome.localeCompare(y.nome));
