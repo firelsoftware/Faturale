@@ -67,6 +67,14 @@ function modal(html, aoMontar) {
 }
 
 const ICONES = {
+  inicio: '<path d="M3 10.5 12 3l9 7.5V21h-6v-7H9v7H3z"/>',
+  dinheiro: '<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/>',
+  guias: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  alerta: '<path d="M12 3 2 21h20z"/><path d="M12 10v4M12 17.5v.01"/>',
+  relogio: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  baixar: '<path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/>',
+  mais: '<path d="M12 5v14M5 12h14"/>',
+  busca: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
   faturamento: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
   gestao: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/>',
   coordenacao: '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>',
@@ -82,7 +90,7 @@ const ICONES = {
   upload: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
 };
 const icone = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONES[n]}</svg>`;
-const NOMES_ABAS = { faturamento: 'Fatura', minha: 'Minha produção', xml: 'XML', calendario: 'Calendário', convenios: 'Convênios', regras: 'Regras', pm: 'PM (XML)', gestao: 'Gestão', producao: 'Relatórios', coordenacao: 'Coordenação', diretoria: 'Diretoria' , usuarios: 'Usuários' };
+const NOMES_ABAS = { inicio: 'Visão geral', faturamento: 'Fatura', minha: 'Minha produção', xml: 'XML', calendario: 'Calendário', convenios: 'Convênios', regras: 'Regras', pm: 'PM (XML)', gestao: 'Gestão', producao: 'Relatórios', coordenacao: 'Coordenação', diretoria: 'Diretoria' , usuarios: 'Usuários' };
 
 // ---------- Estado ----------
 const estado = { usuario: null, convenios: [], faturistas: [], aba: null };
@@ -389,8 +397,8 @@ async function entrar() {
   const salva = location.hash.slice(1);
   // Abre na aba "mais alta" do perfil (diretor → Diretoria…). Faturista/XML: Faturamento se fatura
   // algum convênio, senão Envio de XML.
-  let aba = u.abas.filter((a) => !['calendario', 'convenios', 'minha'].includes(a)).pop();
-  if (['faturista', 'ti'].includes(u.perfil)) aba = meusConvenios('faturista_id').length || !meusConvenios('xml_id').length ? 'faturamento' : 'xml';
+  let aba = u.abas.filter((a) => !['calendario', 'convenios', 'minha', 'inicio'].includes(a)).pop();
+  if (['faturista', 'ti'].includes(u.perfil)) aba = 'inicio';
   if (!u.abas.includes(aba)) aba = u.abas[0];
   abrirAba(u.abas.includes(salva) ? salva : aba);
 }
@@ -406,7 +414,7 @@ function abrirAba(aba) {
   carregarAlertas();
   vivo.pendente = false;
   verificarMudancas();
-  const telas = { faturamento: telaFaturamento, xml: telaXml, calendario: telaCalendario, convenios: telaConvenios, pm: telaPm, minha: telaMinha, gestao: telaGestao, producao: telaCoordenacao, coordenacao: telaCoordenacao, diretoria: telaDiretoria , usuarios: telaUsuarios , regras: telaRegras };
+  const telas = { inicio: telaInicio, faturamento: telaFaturamento, xml: telaXml, calendario: telaCalendario, convenios: telaConvenios, pm: telaPm, minha: telaMinha, gestao: telaGestao, producao: telaCoordenacao, coordenacao: telaCoordenacao, diretoria: telaDiretoria , usuarios: telaUsuarios , regras: telaRegras };
   tentar(telas[aba])();
 }
 
@@ -1231,6 +1239,106 @@ async function telaXml() {
 
 // ---------- Aba: Minha produção ----------
 // O faturista vê rapidamente o que produziu: lotes lançados (Faturamento) e lotes anexados (Envio de XML).
+// ---------- Visão geral: a produção da própria pessoa, os prazos e os últimos lotes ----------
+const vg = { periodo: '', busca: '', convenio: '', status: '', pagina: 1 };
+const mesISO = (d) => d.toISOString().slice(0, 7);
+const nomeMes = (ym) => { const [a, m] = ym.split('-').map(Number); const t = new Date(a, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }); return t[0].toUpperCase() + t.slice(1); };
+
+async function telaInicio() {
+  const eu = estado.usuario;
+  const agora = new Date();
+  const meses = [mesISO(agora), mesISO(new Date(agora.getFullYear(), agora.getMonth() - 1, 1)), mesISO(new Date(agora.getFullYear(), agora.getMonth() - 2, 1))];
+  if (!vg.periodo) vg.periodo = meses[0];
+  const [lotes, cal] = await Promise.all([api(`/api/lotes?faturista=${eu.id}`), api('/api/calendario/proximos').catch(() => ({ entregas: [] }))]);
+  const meus = lotes.filter((l) => l.faturista_id === eu.id && !l.demo);
+  const doPeriodo = () => meus.filter((l) => vg.periodo === 'todos' || (l.data_lancamento || '').startsWith(vg.periodo));
+  const prazos = cal.entregas.filter((e) => !e.concluido);
+  const meusPrazos = prazos.filter((e) => e.meu);
+  const proximo = (meusPrazos[0] || prazos[0]);
+  const primeiroNome = eu.nome.split(' ')[0];
+
+  $('#conteudo').innerHTML = `
+    <div class="topo vg-topo"><div><div class="vg-sobre">PORTAL DO COLABORADOR</div><h1>Olá, ${esc(primeiroNome)}</h1><p>Sua produção, seus lotes e seus prazos em um só lugar.</p></div>
+      <div class="vg-acoes"><label class="vg-periodo">Período<select id="vg-periodo">${meses.map((m) => `<option value="${m}">${nomeMes(m)}</option>`).join('')}<option value="todos">Todos os períodos</option></select></label>
+        <button class="btn btn-primario" data-ir-aba="faturamento">${icone('mais')} Nova produção</button></div></div>
+    ${proximo ? `<div class="vg-aviso">${icone('relogio')}<div><b>${esc(proximo.convenio)}: entrega em ${dataBR(proximo.data)}</b><span>${meusPrazos.length ? 'Convênio seu no calendário.' : 'Próxima entrega da equipe no calendário.'} Entregue ao setor 1 dia antes.</span></div><button class="link-faq" data-ir-aba="calendario">Ver calendário</button></div>` : ''}
+    <div class="vg-metricas" id="vg-metricas"></div>
+    <div class="vg-grade">
+      <section class="cartao vg-grafico"><h2>Produção por semana <small class="apagado">valor lançado, por dias do mês</small></h2><div id="vg-barras" class="vg-barras"></div></section>
+      <section class="cartao vg-prazos"><h2>Próximos prazos</h2>${prazos.length ? prazos.slice(0, 6).map((e) => `<div class="vg-prazo ${e.meu ? 'meu' : ''}">${icone('calendario')}<span>${esc(e.convenio)}</span><b>${dataBR(e.data).slice(0, 5)}</b></div>`).join('') : '<div class="vazio">Nenhuma entrega marcada nos próximos dias.</div>'}
+        <button class="link-faq" data-ir-aba="calendario">Ver calendário completo</button></section>
+    </div>
+    <section class="cartao"><h2>Últimos lotes <span class="acoes"><button class="btn btn-claro btn-mini" id="vg-csv">${icone('baixar')} Exportar CSV</button></span></h2>
+      <div class="vg-filtros"><label class="vg-busca">${icone('busca')}<input id="vg-busca" type="search" placeholder="Buscar lote ou unidade" value="${esc(vg.busca)}"></label>
+        <select id="vg-conv"><option value="">Todos os convênios</option>${[...new Set(meus.map((l) => l.convenio))].sort().map((c) => `<option ${vg.convenio === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+        <select id="vg-status"><option value="">Todas as situações</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${vg.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        <button class="link-faq" id="vg-limpar">Limpar filtros</button></div>
+      <div id="vg-tabela"></div></section>`;
+  $('#vg-periodo').value = vg.periodo;
+
+  const filtrados = () => {
+    const q = vg.busca.trim().toLowerCase();
+    return doPeriodo().filter((l) => (!q || `${l.numero_lote} ${l.unidade}`.toLowerCase().includes(q)) && (!vg.convenio || l.convenio === vg.convenio) && (!vg.status || l.status === vg.status));
+  };
+  const metricas = () => {
+    const rows = doPeriodo();
+    const total = rows.reduce((s, l) => s + l.valor_total, 0), guias = rows.reduce((s, l) => s + (l.qtd_guias || 0), 0);
+    const devolvidos = rows.filter((l) => l.status === 'devolvido').length, xmlPend = rows.filter((l) => l.xml === 'pendente').length;
+    const card = (ic, rot, val, dica, cls = '') => `<article class="vg-metrica ${cls}"><span class="vg-ic">${icone(ic)}</span><small>${rot}</small><b>${val}</b><span>${dica}</span></article>`;
+    $('#vg-metricas').innerHTML = card('dinheiro', 'Produção do período', moeda(total), `${num(rows.length)} lote(s)`)
+      + card('guias', 'Guias lançadas', num(guias), vg.periodo === 'todos' ? 'desde o início' : nomeMes(vg.periodo))
+      + card('alerta', 'Devolvidos', num(devolvidos), devolvidos ? 'precisam de correção' : 'nenhum lote devolvido', devolvidos ? 'atencao' : '')
+      + card('xml', 'XML pendente', num(xmlPend), xmlPend ? 'lotes sem XML enviado' : 'tudo em dia', xmlPend ? 'atencao' : '');
+    // Semanas do mês (1–7, 8–14, 15–21, 22–28, 29–31)
+    const sem = [0, 0, 0, 0, 0];
+    rows.forEach((l) => { sem[Math.min(4, Math.floor((Number((l.data_lancamento || '').slice(8, 10)) - 1) / 7))] += l.valor_total; });
+    const max = Math.max(...sem, 1);
+    $('#vg-barras').innerHTML = rows.length ? sem.map((v, i) => `<div class="vg-barra"><small>${v ? moedaCurta(v) : ''}</small><div style="height:${Math.max(v ? 4 : 0, (v / max) * 100)}%" title="${moeda(v)}"></div><span>${['1-7', '8-14', '15-21', '22-28', '29-31'][i]}</span></div>`).join('')
+      : '<div class="vazio">Nenhum lote lançado neste período.</div>';
+  };
+  const POR_PAGINA = 8;
+  const tabela = () => {
+    const rows = filtrados(), paginas = Math.max(1, Math.ceil(rows.length / POR_PAGINA));
+    vg.pagina = Math.min(vg.pagina, paginas);
+    const fatia = rows.slice((vg.pagina - 1) * POR_PAGINA, vg.pagina * POR_PAGINA);
+    $('#vg-tabela').innerHTML = `<div class="tabela-caixa"><table><thead><tr><th>Lote</th><th>Convênio / unidade</th><th>Data</th><th class="num">Guias</th><th class="num">Valor</th><th>Situação</th><th>XML</th><th></th></tr></thead>
+      <tbody>${fatia.map((l) => `<tr><td><b>${esc(l.numero_lote)}</b></td><td>${esc(l.convenio)}${l.unidade ? `<br><small class="apagado">${esc(l.unidade)}</small>` : ''}</td><td>${dataBR(l.data_lancamento)}</td>
+        <td class="num">${num(l.qtd_guias)}</td><td class="num">${moeda(l.valor_total)}</td><td><span class="selo ${l.status}">${STATUS[l.status]}</span></td><td><span class="selo xml-${l.xml}">${XML[l.xml]}</span></td>
+        <td><button class="btn btn-claro btn-mini" data-vg-lote="${l.id}">Detalhes</button></td></tr>`).join('') || '<tr><td colspan="8" class="vazio">Nenhum lote encontrado. Ajuste os filtros ou lance uma nova produção.</td></tr>'}</tbody></table></div>
+      <div class="vg-rodape"><span class="apagado">${rows.length ? `Mostrando ${(vg.pagina - 1) * POR_PAGINA + 1}–${Math.min(vg.pagina * POR_PAGINA, rows.length)} de ${rows.length} lote(s)` : '0 lotes'}</span>
+        <span class="vg-paginas"><button class="btn btn-claro btn-mini" data-vg-pag="-1" ${vg.pagina === 1 ? 'disabled' : ''}>‹</button> ${vg.pagina} / ${paginas} <button class="btn btn-claro btn-mini" data-vg-pag="1" ${vg.pagina === paginas ? 'disabled' : ''}>›</button></span></div>`;
+  };
+  const tudo = () => { metricas(); tabela(); };
+  $('#vg-periodo').addEventListener('change', (e) => { vg.periodo = e.target.value; vg.pagina = 1; tudo(); });
+  $('#vg-busca').addEventListener('input', (e) => { vg.busca = e.target.value; vg.pagina = 1; tabela(); });
+  $('#vg-conv').addEventListener('change', (e) => { vg.convenio = e.target.value; vg.pagina = 1; tabela(); });
+  $('#vg-status').addEventListener('change', (e) => { vg.status = e.target.value; vg.pagina = 1; tabela(); });
+  $('#vg-limpar').addEventListener('click', () => { Object.assign(vg, { busca: '', convenio: '', status: '', pagina: 1 }); $('#vg-busca').value = ''; $('#vg-conv').value = ''; $('#vg-status').value = ''; tabela(); });
+  $('#vg-tabela').addEventListener('click', (e) => {
+    const p = e.target.closest('[data-vg-pag]');
+    if (p) { vg.pagina += Number(p.dataset.vgPag); tabela(); return; }
+    const b = e.target.closest('[data-vg-lote]');
+    if (!b) return;
+    const l = meus.find((x) => String(x.id) === b.dataset.vgLote);
+    modal(`<h2>Lote ${esc(l.numero_lote)}</h2><dl class="md-lista">${[['Convênio', l.convenio], ['Unidade', l.unidade || '—'], ['Competência', l.competencia || '—'], ['Lançado em', dataBR(l.data_lancamento)],
+      ['Guias', num(l.qtd_guias)], ['Valor', moeda(l.valor_total)], ['Situação', STATUS[l.status]], ['XML', XML[l.xml]], ['Lançado por', l.lancado_por || '—']].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+      ${l.observacao ? `<p class="conv-obs">${esc(l.observacao)}</p>` : ''}
+      <div class="rodape">${l.arquivo ? `<a class="btn btn-claro" href="/api/lotes/${l.id}/pdf" target="_blank" rel="noopener">Ver PDF</a>` : ''}<button type="button" class="btn btn-primario" data-fechar>Fechar</button></div>`);
+  });
+  $('#vg-csv').addEventListener('click', () => {
+    const rows = filtrados();
+    if (!rows.length) return avisar('Não há lotes para exportar com esses filtros.', true);
+    const cel = (v) => `"${String(v ?? '').replace(/^[=+@\-\t\r]/, "'$&").replace(/"/g, '""')}"`;
+    const linhas = [['Lote', 'Convênio', 'Unidade', 'Data', 'Guias', 'Valor', 'Situação', 'XML'],
+      ...rows.map((l) => [l.numero_lote, l.convenio, l.unidade, dataBR(l.data_lancamento), l.qtd_guias, l.valor_total.toFixed(2).replace('.', ','), STATUS[l.status], XML[l.xml]])];
+    const url = URL.createObjectURL(new Blob([`\uFEFF${linhas.map((r) => r.map(cel).join(';')).join('\r\n')}`], { type: 'text/csv;charset=utf-8' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: `meus-lotes-${vg.periodo}.csv` });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+    avisar('CSV exportado com os filtros atuais.');
+  });
+  tudo();
+}
+
 async function telaMinha() {
   const per = estadoPeriodo;
   const p = await api(`/api/minha-producao?${qs({ inicio: per.inicio, fim: per.fim })}`);
