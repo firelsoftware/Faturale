@@ -238,6 +238,16 @@ $('#sair').addEventListener('click', async () => {
   history.replaceState(null, '', location.pathname);
   mostrarLogin();
 });
+// Menu da conta (rostinho no topo)
+const menuConta = (abrir) => {
+  const aberto = abrir ?? $('#menu-conta').classList.contains('oculto');
+  $('#menu-conta').classList.toggle('oculto', !aberto);
+  $('#avatar').setAttribute('aria-expanded', String(aberto));
+};
+$('#avatar').addEventListener('click', (e) => { e.stopPropagation(); menuConta(); });
+$('#menu-conta').addEventListener('click', (e) => { if (e.target.closest('button, a')) menuConta(false); });
+document.addEventListener('click', (e) => { if (!e.target.closest('.usuario')) menuConta(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#menu-conta').classList.contains('oculto')) { menuConta(false); $('#avatar').focus(); } });
 $('#minha-senha').addEventListener('click', () => trocarSenha(false));
 $('#meus-dados').addEventListener('click', tentar(() => meusDados()));
 

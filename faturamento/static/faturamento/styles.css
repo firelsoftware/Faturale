@@ -302,8 +302,6 @@ table.editavel tr.inativo td { opacity: .5; }
 }
 
 .erro-modal { color: var(--vermelho); min-height: 18px; margin: 4px 0 0; font-size: 13px; }
-.lateral .usuario #minha-senha { margin-top: 10px; }
-.lateral .usuario #sair { margin-top: 6px; }
 
 /* Indicador "Ao vivo" */
 #ao-vivo { position: fixed; right: 16px; bottom: 16px; z-index: 45; display: flex; align-items: center; gap: 8px; padding: 6px 12px;
@@ -461,21 +459,33 @@ h2.secao small { font-weight: 500; color: var(--texto-2); font-size: 12px; margi
   padding: 8px 24px; box-shadow: 0 2px 12px rgba(5, 13, 31, .25); }
 .lateral .marca { border: 0; padding: 0; margin: 0; flex: none; }
 .lateral .marca img { width: 36px; }
-#abas { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#abas { display: flex; flex-wrap: wrap; gap: 2px; flex: 1; min-width: 0; }
 #abas::-webkit-scrollbar { display: none; }
 .aba { width: auto; white-space: nowrap; padding: 9px 12px; border-radius: 8px; font-size: 13.5px; }
 .aba.ativa { background: rgba(31, 107, 255, .22); box-shadow: inset 0 -3px 0 var(--azul); }
 .aba.com-alerta::after { right: 4px; top: 7px; margin-top: 0; }
 .lateral .usuario { margin: 0; border: 0; padding: 0; display: flex; align-items: center; gap: 8px; flex: none; text-align: right; }
-.lateral .usuario > div { display: flex; flex-direction: column; line-height: 1.2; }
-.lateral .usuario button, .lateral .usuario #minha-senha, .lateral .usuario #sair { width: auto; margin: 0; padding: 6px 10px; font-size: 12px; white-space: nowrap; }
 main { max-width: 1440px; margin: 0 auto; }
+/* Conta: rostinho que abre o menu (nome, Meus dados, Trocar senha, Política, Sair) */
+.lateral .usuario { position: relative; }
+.lateral .usuario .avatar-conta { width: 40px; margin: 0; height: 40px; padding: 0; border: 2px solid transparent; border-radius: 50%; background: none; cursor: pointer; flex: none; transition: border-color .15s, transform .15s; }
+.avatar-conta svg { width: 100%; height: 100%; display: block; }
+.lateral .usuario .avatar-conta:hover, .lateral .usuario .avatar-conta[aria-expanded="true"] { border-color: var(--azul-claro); }
+.avatar-conta:focus-visible { outline: 2px solid var(--azul-claro); outline-offset: 2px; }
+.menu-conta { position: absolute; right: 0; top: calc(100% + 10px); z-index: 60; min-width: 230px; background: #fff; color: var(--texto);
+  border-radius: 12px; box-shadow: 0 10px 30px rgba(5, 13, 31, .28); padding: 6px; display: flex; flex-direction: column; text-align: left; }
+.menu-conta-cab { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px 10px; border-bottom: 1px solid var(--borda); margin-bottom: 4px; }
+.menu-conta-cab span { font-weight: 700; font-size: 14px; }
+.menu-conta-cab small { color: var(--azul); font-size: 12px; text-transform: none; }
+.lateral .menu-conta button, .lateral .menu-conta a { display: block; width: 100%; margin: 0; text-align: left; background: none; border: 0; border-radius: 8px;
+  padding: 9px 12px; font: inherit; font-size: 13.5px; color: var(--texto); cursor: pointer; text-decoration: none; }
+.lateral .menu-conta button:hover, .lateral .menu-conta a:hover { background: var(--fundo); }
+.lateral .menu-conta .menu-conta-sair { color: var(--vermelho); border-top: 1px solid var(--borda); border-radius: 0 0 8px 8px; margin-top: 4px; }
 @media (max-width: 1100px) {
   .lateral .marca div { display: none; }
 }
 @media (max-width: 760px) {
   .lateral { padding: 6px 10px; gap: 8px; }
-  .lateral .usuario > div, .lateral .usuario #minha-senha { display: none; }
   .aba { padding: 8px 9px; font-size: 13px; }
   .aba svg { display: none; }
 }
