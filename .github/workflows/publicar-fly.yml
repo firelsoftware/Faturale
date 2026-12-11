@@ -1,0 +1,29 @@
+# Publica o Faturale no Fly.io (app faturale-firel) a cada push na main.
+# Também dá para rodar à mão: GitHub > Actions > "Publicar no Fly" > Run workflow.
+# Precisa do segredo FLY_API_TOKEN (token de deploy do app, criado no painel do Fly).
+name: Publicar no Fly
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Um deploy por vez; um push novo espera o anterior terminar
+concurrency:
+  group: publicar-fly
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Deploy
+        run: flyctl deploy --app faturale-firel --ha=false --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
