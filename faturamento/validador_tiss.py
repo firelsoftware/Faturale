@@ -628,7 +628,8 @@ def corrigir(raw, alteracoes):
 
     alteracoes: [{tipo: 'valor', caminho, valor}
                  {tipo: 'inserir', caminho, onde: 'antes'|'dentro', campo, valor}
-                 {tipo: 'trocar', campo, de, para, guia?}]
+                 {tipo: 'trocar', campo, de, para, guia?}
+                 {tipo: 'tirar_guia', caminho da guia}: tira o atendimento inteiro do lote]
     """
     if not isinstance(alteracoes, list) or not alteracoes:
         raise ValueError('Nenhuma alteração.')
@@ -680,6 +681,20 @@ def corrigir(raw, alteracoes):
                 for g in guias:
                     planos.append(('senha', g, valor))
             continue
+        if tipo == 'tirar_guia':
+            el = achar(raiz, a.get('caminho'))
+            if el is None or _guia_el(el) is not el:
+                avisos.append('Não achei essa guia no lote.')
+                continue
+            if any(p[0] == 'tirar_guia' and p[1] is el for p in planos):
+                continue
+            restantes = [g for g in el.getparent() if isinstance(g.tag, str)
+                         and not any(p[0] == 'tirar_guia' and p[1] is g for p in planos) and g is not el]
+            if not restantes:
+                avisos.append('O lote precisa ter pelo menos uma guia: esta é a última e não foi tirada.')
+                continue
+            planos.append(('tirar_guia', el, None))
+            continue
         el = achar(raiz, a.get('caminho'))
         if el is not None and tipo == 'totais':
             if _guia_el(el) is not el:
@@ -708,9 +723,18 @@ def corrigir(raw, alteracoes):
                 continue
             planos.append(('inserir', el, (a.get('onde') == 'antes', campo, _limpo(a.get('valor')))))
 
+    # A guia sai por último: assim os caminhos das outras alterações continuam valendo
+    planos.sort(key=lambda p: p[0] == 'tirar_guia')
     aplicadas = 0
     for tipo, alvo, dado in planos:
-        if tipo == 'remover':
+        if tipo == 'tirar_guia':
+            pai = alvo.getparent()
+            anterior = alvo.getprevious()
+            if anterior is not None and alvo.getnext() is None:
+                anterior.tail = alvo.tail  # mantém o recuo antes de </guiasTISS>
+            pai.remove(alvo)
+            aplicadas += 1
+        elif tipo == 'remover':
             for el in alvo:
                 el.getparent().remove(el)
                 aplicadas += 1

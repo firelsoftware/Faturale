@@ -301,3 +301,38 @@ class SenhaTests(TestCase):
         _, n, avisos = corrigir(raw, [{'tipo': 'remover', 'campo': 'numeroCarteira'}])
         self.assertEqual(n, 0)
         self.assertTrue(avisos)
+
+
+class TirarGuiaTests(TestCase):
+    def test_tira_a_guia_inteira_e_recalcula_o_hash(self):
+        from .validador_tiss import detalhar_guia
+        raw = lote_401(guia_sadt('21'), guia_sadt('22'), guia_sadt('23'))
+        g = detalhar_guia(raw, '22')[0]
+        novo, n, avisos = corrigir(raw, [{'tipo': 'tirar_guia', 'caminho': g['caminho']}])
+        self.assertEqual((n, avisos), (1, []))
+        r = validar(novo, 'x')
+        self.assertTrue(r['estruturaOk'], r['erros'])
+        self.assertTrue(r['hash']['confere'])
+        self.assertEqual(r['resumo']['guias'], 2)
+        self.assertEqual(sorted(r['resumo']['numerosGuia']), ['21', '23'])
+        self.assertFalse(detalhar_guia(novo, '22'))
+
+    def test_tirar_junto_com_outra_alteracao_e_a_ultima_guia(self):
+        from .validador_tiss import detalhar_guia
+        raw = lote_401(guia_sadt('31'), guia_sadt('32'))
+        g31, g32 = detalhar_guia(raw, '31')[0], detalhar_guia(raw, '32')[0]
+        # a guia 31 vem antes: tirá-la não pode atrapalhar o caminho da alteração na 32
+        cart = next(c for c in g32['campos'] if c['campo'] == 'numeroCarteira')
+        novo, n, _ = corrigir(raw, [{'tipo': 'tirar_guia', 'caminho': g31['caminho']},
+                                    {'tipo': 'valor', 'caminho': cart['caminho'], 'valor': '999'}])
+        self.assertEqual(n, 2)
+        self.assertEqual(detalhar_guia(novo, '32')[0]['carteira'], '999')
+        # a que sobrou é a última: não sai
+        g = detalhar_guia(novo, '32')[0]
+        novo2, n, avisos = corrigir(novo, [{'tipo': 'tirar_guia', 'caminho': g['caminho']}])
+        self.assertEqual(n, 0)
+        self.assertTrue(avisos)
+        # caminho que não é guia
+        _, n, avisos = corrigir(raw, [{'tipo': 'tirar_guia', 'caminho': cart['caminho']}])
+        self.assertEqual(n, 0)
+        self.assertTrue(avisos)

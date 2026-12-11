@@ -2424,7 +2424,9 @@ function editarGuia(item) {
           <td>${esc(it.sequencial)}</td><td>${esc(it.reducao)}</td></tr>`).join('')}
         </tbody></table></div>` : '<p class="apagado">Esta guia não tem itens com quantidade.</p>'}
       <div class="val-guia-pe"><span class="val-totais">${Object.entries(gg.totais).filter(([, v]) => v !== '').map(([k, v]) => `<span>${NOMES_TOTAL[k] || k}: <b>${valorTxt(v)}</b></span>`).join('')}</span>
-        <button class="btn btn-primario btn-mini" data-val-salvar-guia="${item.id}">Salvar e recalcular totais</button></div>
+        <button class="btn btn-primario btn-mini" data-val-salvar-guia="${item.id}">Salvar e recalcular totais</button>
+        <button class="btn btn-perigo btn-mini" data-val-tirar-guia="${item.id}" data-caminho="${esc(gg.caminho)}" data-numero="${esc(gg.numero || '')}"
+          data-carteira="${esc(gg.carteira || '')}" data-valor="${esc(gg.totais?.valorTotalGeral || '')}" ${(r.resumo.guias || 0) > 1 ? '' : 'disabled title="É a única guia do lote"'}>Tirar atendimento do lote</button></div>
     </div>`).join('');
   return `<details class="val-ajuste" ${item.guiaAberto ? 'open' : ''}>
     <summary data-val-ajuste="${item.id}" data-qual="guiaAberto"><b>Editar uma guia</b><span>pelo número no prestador ou na operadora: carteirinha, atendimento, datas, códigos, quantidades e valores</span></summary>
@@ -2594,6 +2596,16 @@ function cliqueValidador(e) {
   } else if (b.dataset.valAbrirGuia) tentar(abrirGuia)(achar(b.dataset.valAbrirGuia), b.dataset.numero);
   else if (b.dataset.valTotais) tentar(aplicarCorrecoes)(achar(b.dataset.valTotais), [{ tipo: 'totais', caminho: b.dataset.caminho }]);
   else if (b.dataset.valSalvarGuia) tentar(salvarGuia)(achar(b.dataset.valSalvarGuia), b.closest('.val-guia'));
+  else if (b.dataset.valTirarGuia) {
+    const item = achar(b.dataset.valTirarGuia);
+    const { numero, carteira, valor, caminho } = b.dataset;
+    const det = [carteira && `carteirinha ${carteira}`, valor && `total ${valorTxt(valor)}`].filter(Boolean).join(', ');
+    if (!confirm(`Tirar do lote a guia ${numero || 's/ número'}${det ? ` (${det})` : ''} inteira, com todos os procedimentos e despesas?
+
+O hash é recalculado. Dá para desfazer com "Desfazer tudo".`)) return;
+    item.guia = null;
+    tentar(aplicarCorrecoes)(item, [{ tipo: 'tirar_guia', caminho }]);
+  }
   else if (b.dataset.valAplicar) {
     const item = achar(b.dataset.valAplicar);
     const lista = correcoesDoCartao(item, b.closest('.val-cartao'));
