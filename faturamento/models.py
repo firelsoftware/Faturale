@@ -36,12 +36,12 @@ class Usuario(AbstractUser):
 
     # Abas que cada perfil enxerga. A diretoria vê tudo.
     ABAS = {
-        'faturista': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm'],
-        'supervisora': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'gestao', 'producao'],
-        'coordenadora': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'gestao', 'producao', 'coordenacao'],
-        'diretor': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'gestao', 'producao', 'coordenacao', 'diretoria'],
+        'faturista': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'validador'],
+        'supervisora': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'validador', 'gestao', 'producao'],
+        'coordenadora': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'validador', 'gestao', 'producao', 'coordenacao'],
+        'diretor': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'validador', 'gestao', 'producao', 'coordenacao', 'diretoria'],
         # TI: as abas da faturista + Usuários. NÃO vê a produção da equipe (TI também fatura: conflito de interesse)
-        'ti': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'usuarios'],
+        'ti': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'validador', 'usuarios'],
     }
 
     @property

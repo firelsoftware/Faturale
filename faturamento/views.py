@@ -1,4 +1,5 @@
 """API em JSON que as telas (static/faturamento/app.js) usam."""
+import base64
 import json
 import os
 import re
@@ -22,6 +23,7 @@ from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 
+from . import validador_tiss
 from .extrator import extrair_lote, ler_protocolo_xml
 from .seguranca import contar, excedeu, ip_do_cliente, log, senha_temporaria, zerar
 from .management.commands.semear import normalizar
@@ -985,6 +987,50 @@ def xml_ler(request):
         'extraidos': extraidos, 'loteNaoLancado': nao_lancado, 'podeLancar': request.user.faz_faturamento,
         'candidatos': [candidato_json(l, request.user) for l in candidatos[:10]], 'avisos': avisos,
     })
+
+
+@api('validador', ('POST',))
+def validador_xml(request):
+    """Confere estrutura (esquema da ANS) e hash. O arquivo é lido na memória: não é gravado nem vai para o log."""
+    arquivo = request.FILES.get('arquivo')
+    if not arquivo:
+        return erro('Anexe o XML.')
+    if Path(arquivo.name).suffix.lower() != '.xml':
+        return erro('Envie um arquivo .xml.')
+    if arquivo.size > validador_tiss.TAMANHO_MAXIMO:
+        return erro('Arquivo grande demais (máximo 15 MB).')
+    return JsonResponse(validador_tiss.validar(arquivo.read(), arquivo.name))
+
+
+@api('validador', ('POST',))
+def validador_guia(request):
+    """Dados, procedimentos e despesas de uma guia (pelo número no prestador ou na operadora), para editar."""
+    arquivo = request.FILES.get('arquivo')
+    if not arquivo: return erro('Anexe o XML.')
+    if arquivo.size > validador_tiss.TAMANHO_MAXIMO: return erro('Arquivo grande demais (máximo 15 MB).')
+    numero = str(request.POST.get('numero') or '').strip()[:30]
+    if not numero: return erro('Informe o número da guia (no prestador ou na operadora).')
+    try:
+        guias = validador_tiss.detalhar_guia(arquivo.read(), numero)
+    except Exception:
+        return erro('O XML não abre: corrija a sintaxe antes.')
+    if not guias: return erro(f'Não achei a guia {numero} neste lote (procurei no número do prestador e no da operadora).', 404)
+    return JsonResponse({'guias': guias})
+
+
+@api('validador', ('POST',))
+def validador_corrigir(request):
+    """Aplica as correções feitas na tela, recalcula o hash e valida de novo. Nada é gravado."""
+    arquivo = request.FILES.get('arquivo')
+    if not arquivo: return erro('Anexe o XML.')
+    if arquivo.size > validador_tiss.TAMANHO_MAXIMO: return erro('Arquivo grande demais (máximo 15 MB).')
+    try:
+        alteracoes = json.loads(request.POST.get('alteracoes') or '[]')
+        novo, aplicadas, avisos = validador_tiss.corrigir(arquivo.read(), alteracoes)
+    except ValueError as e:
+        return erro(str(e))
+    return JsonResponse({'xml': base64.b64encode(novo).decode('ascii'), 'aplicadas': aplicadas, 'avisos': avisos,
+                         'resultado': validador_tiss.validar(novo, arquivo.name)})
 
 
 def filtro_envios(request):

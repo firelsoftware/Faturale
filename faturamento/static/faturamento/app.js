@@ -89,10 +89,11 @@ const ICONES = {
   pm: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M9 15l2 2 4-4"/>',
   usuarios: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.2A6.5 6.5 0 0 1 21.5 20"/>',
   regras: '<path d="M9 3h6a1 1 0 0 1 1 1v1h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2V4a1 1 0 0 1 1-1z"/><path d="M9 11h6M9 15h4"/>',
+  validador: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
   upload: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
 };
 const icone = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONES[n]}</svg>`;
-const NOMES_ABAS = { inicio: 'Visão geral', faturamento: 'Fatura', minha: 'Minha produção', xml: 'XML', calendario: 'Calendário', convenios: 'Convênios', regras: 'Regras', pm: 'PM (XML)', gestao: 'Gestão', producao: 'Relatórios', coordenacao: 'Coordenação', diretoria: 'Diretoria' , usuarios: 'Usuários' };
+const NOMES_ABAS = { inicio: 'Visão geral', faturamento: 'Fatura', minha: 'Minha produção', xml: 'XML', calendario: 'Calendário', convenios: 'Convênios', regras: 'Regras', pm: 'PM (XML)', validador: 'Validador TISS', gestao: 'Gestão', producao: 'Relatórios', coordenacao: 'Coordenação', diretoria: 'Diretoria' , usuarios: 'Usuários' };
 
 // ---------- Estado ----------
 const estado = { usuario: null, convenios: [], faturistas: [], aba: null };
@@ -416,7 +417,7 @@ function abrirAba(aba) {
   carregarAlertas();
   vivo.pendente = false;
   verificarMudancas();
-  const telas = { inicio: telaInicio, faturamento: telaFaturamento, xml: telaXml, calendario: telaCalendario, convenios: telaConvenios, pm: telaPm, minha: telaMinha, gestao: telaGestao, producao: telaCoordenacao, coordenacao: telaCoordenacao, diretoria: telaDiretoria , usuarios: telaUsuarios , regras: telaRegras };
+  const telas = { inicio: telaInicio, faturamento: telaFaturamento, xml: telaXml, calendario: telaCalendario, convenios: telaConvenios, pm: telaPm, validador: telaValidador, minha: telaMinha, gestao: telaGestao, producao: telaCoordenacao, coordenacao: telaCoordenacao, diretoria: telaDiretoria , usuarios: telaUsuarios , regras: telaRegras };
   tentar(telas[aba])();
 }
 
@@ -2170,6 +2171,455 @@ async function telaPm() {
   });
   escolher(selecionadosPm);
   mostrarPm();
+}
+
+// ---------- Validador TISS: estrutura (esquema oficial da ANS, no servidor) e hash ----------
+// O servidor lê o arquivo na memória e descarta. Os bytes ficam só nesta aba, para baixar com o hash certo.
+let resultadosVal = [];
+
+const tamanhoTxt = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const NOMES_GUIA = { 'guiaSP-SADT': 'SP-SADT', guiaConsulta: 'Consulta', guiaResumoInternacao: 'Resumo de internação', guiaHonorarios: 'Honorários', guiaOdonto: 'Odonto' };
+
+async function telaValidador() {
+  $('#conteudo').innerHTML = `
+    <div class="topo"><div><h1>Validador TISS</h1><p>Confere o XML com o esquema oficial da ANS e o hash, antes de mandar ao convênio. O arquivo é lido e descartado: nada fica guardado.</p></div></div>
+    <div class="cartao">
+      <label class="solta val-solta" id="val-solta">
+        ${icone('validador')}
+        <b>Arraste os XML aqui ou clique para escolher</b>
+        <span>Valida na hora · TISS <span id="val-versoes">3.05.00, 4.01.00 e 4.03.00</span> · até 15 MB por arquivo</span>
+        <input type="file" accept=".xml,text/xml" multiple hidden id="val-arquivo">
+      </label>
+    </div>
+    <div id="val-lista"></div>`;
+  const solta = $('#val-solta');
+  solta.addEventListener('dragover', (e) => { e.preventDefault(); solta.classList.add('arrastando'); });
+  solta.addEventListener('dragleave', () => solta.classList.remove('arrastando'));
+  solta.addEventListener('drop', (e) => { e.preventDefault(); solta.classList.remove('arrastando'); validarArquivos([...e.dataTransfer.files]); });
+  $('#val-arquivo').addEventListener('change', (e) => { validarArquivos([...e.target.files]); e.target.value = ''; });
+  $('#val-lista').addEventListener('click', cliqueValidador);
+  $('#val-lista').addEventListener('input', (e) => {
+    if (e.target.matches('[data-val-busca]')) filtrarErros(e.target);
+    if (e.target.matches('[data-item-q], [data-item-u]')) previaItem(e.target.closest('tr'));
+  });
+  const marcar = (e) => { const el = e.target.closest('[data-orig]'); if (el) e.target.classList.toggle('mudou', e.target.value.trim() !== el.dataset.orig); };
+  $('#val-lista').addEventListener('input', marcar);
+  $('#val-lista').addEventListener('change', marcar);
+  $('#val-lista').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.matches('[data-val-numero]')) { e.preventDefault(); e.target.parentElement.querySelector('[data-val-buscar-guia]').click(); }
+    if (e.key === 'Enter' && e.target.matches('.val-fix input')) { e.preventDefault(); e.target.closest('.val-cartao').querySelector('[data-val-aplicar]')?.click(); }
+  });
+  mostrarValidador();
+}
+
+async function validarArquivos(arquivos) {
+  const xmls = arquivos.filter((a) => /\.xml$/i.test(a.name));
+  if (arquivos.length && !xmls.length) return avisar('Escolha arquivos .xml.', true);
+  const novos = xmls.map((a) => ({ id: `${Date.now()}-${Math.random()}`, nome: a.name, arquivo: a, carregando: true }));
+  resultadosVal = [...novos, ...resultadosVal].slice(0, 20);
+  mostrarValidador();
+  for (const item of novos) {
+    try {
+      const fd = new FormData();
+      fd.append('arquivo', item.arquivo);
+      item.r = await api('/api/validador', { method: 'POST', body: fd });
+      if (item.r.versoes?.length && $('#val-versoes')) $('#val-versoes').textContent = item.r.versoes.join(', ').replace(/, ([^,]*)$/, ' e $1');
+    } catch (e) {
+      item.falha = e.message;
+    }
+    item.carregando = false;
+    mostrarValidador();
+  }
+}
+
+function situacaoVal(r) {
+  if (!r.bemFormado) return { cls: 'erro', titulo: 'XML com defeito', selo: 'Não abre' };
+  if (r.avisos.length && !r.temEsquema) return { cls: 'alerta', titulo: 'Não conferido', selo: 'Sem esquema' };
+  const n = r.errosTotal + (r.hash && !r.hash.confere ? 1 : 0) + (r.divergencias?.length || 0);
+  return n ? { cls: 'erro', titulo: 'Com problemas', selo: `${n} problema${n > 1 ? 's' : ''}` } : { cls: 'ok', titulo: 'Válido', selo: 'Pronto para enviar' };
+}
+
+function checkVal(estado, titulo, texto, extra = '') {
+  const simbolo = { ok: '✓', erro: '!', alerta: '?', neutro: '–' }[estado];
+  return `<div class="val-check ${estado}"><span class="val-bola">${simbolo}</span><div><b>${titulo}</b><span>${texto}</span>${extra}</div></div>`;
+}
+
+function cartaoVal(item) {
+  if (item.carregando) return `<div class="cartao val-cartao carregando"><div class="val-cab"><span class="val-status neutro"><span class="val-giro"></span></span>
+    <div class="val-titulo"><b>Validando…</b><small>${esc(item.nome)}</small></div></div></div>`;
+  if (item.falha) return `<div class="cartao val-cartao erro"><div class="val-cab"><span class="val-status erro">!</span>
+    <div class="val-titulo"><b>Não deu para validar</b><small>${esc(item.nome)} · ${esc(item.falha)}</small></div>
+    <button class="btn btn-claro btn-mini" data-val-tirar="${item.id}">Tirar</button></div></div>`;
+  const r = item.r;
+  const s = situacaoVal(r);
+  const res = r.resumo || {};
+  const h = r.hash;
+  const estrutura = !r.bemFormado ? checkVal('neutro', 'Estrutura TISS', 'Não conferida: o XML não abre.')
+    : !r.temEsquema ? checkVal('alerta', `Estrutura TISS ${esc(r.versao || '')}`, 'Sem o esquema desta versão.')
+      : r.estruturaOk ? checkVal('ok', `Estrutura TISS ${esc(r.versao)}`, 'Igual ao esquema da ANS.')
+        : checkVal('erro', `Estrutura TISS ${esc(r.versao)}`, `${r.errosTotal} erro${r.errosTotal > 1 ? 's' : ''} de estrutura.`);
+  const hashCheck = !h ? checkVal('neutro', 'Hash', 'Não conferido.')
+    : !h.informado ? checkVal('erro', 'Hash', 'O arquivo não tem hash.')
+      : h.confere ? checkVal('ok', 'Hash', 'Confere com o conteúdo.')
+        : checkVal('erro', 'Hash', h.variante === 'utf8' ? 'Calculado em UTF-8: a ANS usa os bytes do arquivo.' : 'Não confere com o conteúdo.',
+          `<code class="val-hash">no arquivo ${esc(h.informado)}<br>correto ${esc(h.calculado.toUpperCase())}</code>
+           <button class="btn btn-primario btn-mini" data-val-hash="${item.id}">Baixar com o hash certo</button>`);
+  const chips = [
+    ['Lote', res.numeroLote], ['Transação', res.tipoTransacao?.replace(/_/g, ' ').toLowerCase()],
+    ['Guias', res.guias ? `${res.guias} ${(res.tiposGuia || []).map((t) => NOMES_GUIA[t] || t).join(', ')}` : ''],
+    ['Valor total', res.valorTotal ? moeda(res.valorTotal) : ''], ['Prestador', res.prestador], ['Registro ANS', res.registroANS],
+    ['Encoding', r.encoding], ['Tamanho', tamanhoTxt(r.tamanho)],
+  ].filter(([, v]) => v).map(([k, v]) => `<span class="val-chip"><small>${k}</small>${esc(String(v))}</span>`).join('');
+
+  // Erros agrupados por guia
+  const grupos = new Map();
+  for (const e of r.erros) {
+    const k = e.guia ? `Guia ${e.guia.numero || 's/ número'} · ${NOMES_GUIA[e.guia.tipo] || e.guia.tipo}` : 'Cabeçalho e lote';
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(e);
+  }
+  const erros = !r.erros.length ? '' : `
+    <div class="val-erros">
+      <div class="val-erros-topo"><b>O que corrigir</b>
+        ${r.erros.length > 4 ? '<input type="search" data-val-busca placeholder="Filtrar por campo, guia ou texto">' : ''}
+        <button class="btn btn-claro btn-mini" data-val-copiar="${item.id}">Copiar lista</button></div>
+      ${[...grupos].map(([g, lista]) => `<details class="val-grupo" ${grupos.size <= 3 ? 'open' : ''}><summary><b>${esc(g)}</b><span>${lista.length}</span></summary>
+        ${lista.map((e) => `<div class="val-erro" data-busca="${esc(`${g} ${e.campo} ${e.mensagem}`.toLowerCase())}">
+          <span class="val-linha">linha ${e.linha}</span>
+          <div><b>${esc(e.campo || 'Arquivo')}</b> <span>${esc(e.mensagem)}</span>
+          ${campoCorrecao(e, r.erros.indexOf(e))}
+          <details class="val-tecnico"><summary>detalhe técnico</summary><code>${esc(e.tecnico)}</code></details></div></div>`).join('')}
+      </details>`).join('')}
+      ${r.errosTotal > r.erros.length ? `<p class="apagado">Mostrando ${r.erros.length} de ${r.errosTotal} erros. Corrija estes e valide de novo.</p>` : ''}
+      ${r.erros.some((e) => e.correcao) ? `<div class="val-aplicar"><span>Preencha o que souber e aplique. O hash é recalculado sozinho.</span>
+        <button class="btn btn-primario btn-mini" data-val-aplicar="${item.id}">Aplicar correções e validar</button></div>` : ''}
+    </div>`;
+  return `<div class="cartao val-cartao ${s.cls}">
+    <div class="val-cab"><span class="val-status ${s.cls}">${s.cls === 'ok' ? '✓' : s.cls === 'alerta' ? '?' : '!'}</span>
+      <div class="val-titulo"><b>${res.numeroLote ? `Lote ${esc(res.numeroLote)}` : esc(item.nome)} <span class="val-selo ${s.cls}">${s.selo}</span></b>
+        <small>${esc(item.nome)}${r.versao ? ` · TISS ${esc(r.versao)}` : ''}${item.alteracoes ? ` · <span class="val-corrigido">corrigido aqui: ${item.alteracoes} alteraç${item.alteracoes > 1 ? 'ões' : 'ão'}</span>` : ''}</small></div>
+      <div class="acoes">${item.alteracoes ? `<button class="btn btn-primario btn-mini" data-val-baixar="${item.id}">Baixar corrigido</button>
+        <button class="btn btn-claro btn-mini" data-val-desfazer="${item.id}">Desfazer tudo</button>` : ''}
+        <button class="btn btn-claro btn-mini" data-val-refazer="${item.id}">Validar de novo</button>
+        <button class="btn btn-claro btn-mini" data-val-tirar="${item.id}">Tirar</button></div></div>
+    <div class="val-checks">
+      ${checkVal(r.bemFormado ? 'ok' : 'erro', 'XML bem formado', r.bemFormado ? 'Abre sem erro de sintaxe.' : 'Tem erro de sintaxe.')}
+      ${estrutura}${hashCheck}
+    </div>
+    ${r.avisos.map((a) => `<div class="val-aviso">${esc(a)}</div>`).join('')}
+    ${chips ? `<div class="val-resumo">${chips}</div>` : ''}
+    ${avisoDivergencias(item)}
+    ${editarGuia(item)}
+    ${ajusteLote(item)}
+    ${erros}
+  </div>`;
+}
+
+// ---------- Correções na tela ----------
+const CAMPOS_VAL = {
+  codigoTabela: 'Código da tabela', tipoAtendimento: 'Tipo de atendimento', caraterAtendimento: 'Caráter do atendimento',
+  regimeAtendimento: 'Regime de atendimento', indicacaoAcidente: 'Indicação de acidente', tipoConsulta: 'Tipo de consulta',
+  viaAcesso: 'Via de acesso', tecnicaUtilizada: 'Técnica utilizada', conselhoProfissional: 'Conselho profissional', UF: 'UF do conselho',
+  grauPart: 'Grau de participação', numeroCarteira: 'Carteirinha', quantidadeExecutada: 'Quantidade executada', senha: 'Senha',
+  numeroGuiaOperadora: 'Guia da operadora', dataExecucao: 'Data de execução', valorTotalGeral: 'Valor total geral',
+};
+const nomeCampo = (c) => CAMPOS_VAL[c] ? `${CAMPOS_VAL[c]} (${c})` : c;
+const opcaoTxt = (o) => (o.rotulo ? `${o.valor} · ${o.rotulo}` : o.valor);
+
+function selectOpcoes(opcoes, atual, attrs) {
+  return `<select ${attrs}><option value="">${atual ? `${esc(atual)} (atual)` : 'Escolha…'}</option>
+    ${opcoes.map((o) => `<option value="${esc(o.valor)}" ${o.valor === atual ? 'disabled' : ''}>${esc(opcaoTxt(o))}</option>`).join('')}</select>`;
+}
+
+function campoCorrecao(e, i) {
+  const c = e.correcao;
+  if (!c) return '';
+  if (c.tipo === 'valor') {
+    const ctrl = c.opcoes?.length ? selectOpcoes(c.opcoes, e.valor, 'data-val-novo')
+      : `<input data-val-novo value="${esc(e.valor ?? '')}" placeholder="novo valor" maxlength="500">`;
+    return `<div class="val-fix" data-i="${i}"><small>Corrigir para</small>${ctrl}</div>`;
+  }
+  const guia = e.guia?.numero ? ` Procure a guia <b>${esc(e.guia.numero)}</b> no sistema de origem e preencha:` : ' Preencha:';
+  const escolha = c.campos.length > 1
+    ? `<select data-val-campo>${c.campos.map((x) => `<option value="${esc(x)}">${esc(nomeCampo(x))}</option>`).join('')}</select>`
+    : `<b class="val-fix-nome">${esc(nomeCampo(c.campos[0]))}</b><input type="hidden" data-val-campo value="${esc(c.campos[0])}">`;
+  return `<div class="val-fix inserir" data-i="${i}"><small>Falta campo.${guia}</small>${escolha}
+    <input data-val-novo placeholder="valor" maxlength="500"></div>`;
+}
+
+function ajusteLote(item) {
+  const r = item.r;
+  const campos = Object.entries(r.campos || {});
+  if (!r.bemFormado || !r.resumo?.guias) return '';
+  const guias = r.resumo?.numerosGuia || [];
+  const opGuias = (todas) => `${todas ? '<option value="">todas as guias</option>' : '<option value="">escolha a guia</option>'}${guias.map((g) => `<option value="${esc(g)}">guia ${esc(g)}</option>`).join('')}`;
+  const senhas = `<div class="val-troca val-senhas">
+      <div class="val-troca-nome"><b>Senha</b><small>${r.resumo.comSenha || 0} de ${r.resumo.guias} guia${r.resumo.guias > 1 ? 's' : ''} com senha</small></div>
+      <label>Remover de <select data-senha-guia-rem>${opGuias(true)}</select></label>
+      <button class="btn btn-claro btn-mini" data-val-remover-senha="${item.id}" ${r.resumo.comSenha ? '' : 'disabled'}>Remover senhas</button>
+    </div>
+    <div class="val-troca val-senhas">
+      <div class="val-troca-nome"><b>Colocar ou trocar senha</b><small>numa guia, pelo número no prestador</small></div>
+      <label>Guia <select data-senha-guia-por>${opGuias(false)}</select></label>
+      <label>Senha <input data-senha-valor maxlength="20" placeholder="senha"></label>
+      <button class="btn btn-claro btn-mini" data-val-colocar-senha="${item.id}">Colocar senha</button>
+    </div>`;
+  return `<details class="val-ajuste" ${item.ajusteAberto ? 'open' : ''}>
+    <summary data-val-ajuste="${item.id}"><b>Ajustar em todo o lote</b><span>senhas, código da tabela, tipo de atendimento e outros de uma vez</span></summary>
+    ${senhas}
+    ${campos.map(([campo, d]) => `<div class="val-troca" data-campo="${esc(campo)}">
+      <div class="val-troca-nome"><b>${esc(CAMPOS_VAL[campo] || campo)}</b>
+        <small>${d.valores.map((v) => `${esc(v.valor || '(vazio)')} ×${v.qtd}`).join(' · ')}</small></div>
+      <label>De <select data-de>${d.valores.map((v) => `<option value="${esc(v.valor)}">${esc(v.valor || '(vazio)')} (${v.qtd})</option>`).join('')}</select></label>
+      <label>Para ${d.opcoes.length ? selectOpcoes(d.opcoes, '', 'data-para') : '<input data-para placeholder="novo valor" maxlength="500">'}</label>
+      ${guias.length > 1 ? `<label>Em <select data-guia><option value="">todas as guias</option>${guias.map((g) => `<option value="${esc(g)}">guia ${esc(g)}</option>`).join('')}</select></label>` : ''}
+      <button class="btn btn-claro btn-mini" data-val-trocar="${item.id}">Trocar</button>
+    </div>`).join('')}
+  </details>`;
+}
+
+const valorTxt = (v) => (v === '' || v == null || Number.isNaN(+v) ? (v || '—') : moeda(+v));
+const NOMES_TOTAL = { valorProcedimentos: 'Procedimentos', valorDiarias: 'Diárias', valorTaxasAlugueis: 'Taxas e aluguéis', valorMateriais: 'Materiais',
+  valorMedicamentos: 'Medicamentos', valorOPME: 'OPME', valorGasesMedicinais: 'Gases medicinais', valorTotalGeral: 'Total geral', valorTotalHonorarios: 'Total de honorários' };
+
+function avisoDivergencias(item) {
+  const d = item.r.divergencias || [];
+  if (!d.length) return '';
+  return `<div class="val-diverg"><b>Total da guia não bate com a soma dos itens</b>
+    ${d.slice(0, 30).map((x) => `<div class="val-diverg-linha"><span>Guia <b>${esc(x.guia || 's/ número')}</b>: soma dos itens ${moeda(x.soma)}, total informado ${moeda(x.informado)}</span>
+      <button class="btn btn-claro btn-mini" data-val-abrir-guia="${item.id}" data-numero="${esc(x.guia)}">Ver itens</button>
+      <button class="btn btn-primario btn-mini" data-val-totais="${item.id}" data-caminho="${esc(x.caminho)}">Recalcular totais</button></div>`).join('')}
+    ${d.length > 30 ? `<small>e mais ${d.length - 30} guias.</small>` : ''}</div>`;
+}
+
+function editarGuia(item) {
+  const r = item.r;
+  if (!r.bemFormado || !r.resumo?.guias) return '';
+  const lista = r.resumo.numerosGuia || [];
+  const g = item.guia;
+  const tabela = !g ? '' : g.guias.map((gg) => `<div class="val-guia">
+      <div class="val-guia-cab"><b>Guia ${esc(gg.numero || 's/ número')} · ${esc(NOMES_GUIA[gg.tipo] || gg.tipo)}</b>
+        <span>${gg.guiaOperadora ? `Guia na operadora ${esc(gg.guiaOperadora)}` : 'sem guia da operadora'}${gg.achadaPor === 'operadora' ? ' · achada pela guia da operadora' : ''}</span></div>
+      ${gg.campos.length ? `<div class="val-guia-campos">${gg.campos.map((c) => `<label data-caminho="${esc(c.caminho)}" data-orig="${esc(c.valor)}">
+          <small>${esc(c.rotulo)}</small>${campoEdicao(c.campo, c.valor, c.opcoes)}</label>`).join('')}</div>` : ''}
+      ${gg.itens.length ? `<div class="tabela-rolagem"><table class="val-itens"><thead><tr><th>Data</th><th>Tabela</th><th>Código</th><th>Descrição</th><th>Qtd.</th><th>Valor unit.</th><th>Total</th><th>Seq.</th><th>Red./Acr.</th></tr></thead><tbody>
+        ${gg.itens.map((it) => `<tr data-caminho="${esc(it.caminho)}" data-q="${esc(it.quantidade)}" data-u="${esc(it.valorUnitario)}" data-t="${esc(it.valorTotal)}" data-red="${esc(it.reducao || '1')}">
+          <td>${celulaItem(it, 'dataExecucao', it.data, `<input type="date" class="val-cel" value="${esc(it.data)}">`)}</td>
+          <td>${celulaItem(it, 'codigoTabela', it.tabela, gg.opcoesTabela.length ? selectSimples(gg.opcoesTabela, it.tabela, 'val-cel') : `<input class="val-cel curto" value="${esc(it.tabela)}">`)}</td>
+          <td>${celulaItem(it, 'codigoProcedimento', it.codigo, `<input class="val-cel codigo" value="${esc(it.codigo)}" maxlength="10">`)}</td>
+          <td class="val-desc">${celulaItem(it, 'descricaoProcedimento', it.descricao, `<input class="val-cel desc" value="${esc(it.descricao)}" maxlength="150">`)}${it.tipo === 'despesa' ? ` <small class="apagado">(${esc(NOMES_TOTAL[it.categoria] || 'despesa')})</small>` : ''}</td>
+          <td><input class="val-num" data-item-q value="${esc(it.quantidade)}" inputmode="decimal"></td>
+          <td><input class="val-num largo" data-item-u value="${esc(it.valorUnitario)}" inputmode="decimal"></td>
+          <td class="val-total-item">${valorTxt(it.valorTotal)}</td>
+          <td>${esc(it.sequencial)}</td><td>${esc(it.reducao)}</td></tr>`).join('')}
+        </tbody></table></div>` : '<p class="apagado">Esta guia não tem itens com quantidade.</p>'}
+      <div class="val-guia-pe"><span class="val-totais">${Object.entries(gg.totais).filter(([, v]) => v !== '').map(([k, v]) => `<span>${NOMES_TOTAL[k] || k}: <b>${valorTxt(v)}</b></span>`).join('')}</span>
+        <button class="btn btn-primario btn-mini" data-val-salvar-guia="${item.id}">Salvar e recalcular totais</button></div>
+    </div>`).join('');
+  return `<details class="val-ajuste" ${item.guiaAberto ? 'open' : ''}>
+    <summary data-val-ajuste="${item.id}" data-qual="guiaAberto"><b>Editar uma guia</b><span>pelo número no prestador ou na operadora: carteirinha, atendimento, datas, códigos, quantidades e valores</span></summary>
+    <div class="val-guia-busca"><input list="val-guias-${item.id}" data-val-numero placeholder="Nº da guia (prestador ou operadora)" value="${esc(g?.numero || '')}">
+      <datalist id="val-guias-${item.id}">${lista.slice(0, 2000).map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
+      <button class="btn btn-claro btn-mini" data-val-buscar-guia="${item.id}">Abrir guia</button></div>
+    ${tabela}
+  </details>`;
+}
+
+function selectSimples(opcoes, atual, cls) {
+  const tem = opcoes.some((o) => o.valor === atual);
+  return `<select class="${cls}">${tem ? '' : `<option value="${esc(atual)}">${esc(atual || '(vazio)')} (atual)</option>`}
+    ${opcoes.map((o) => `<option value="${esc(o.valor)}" ${o.valor === atual ? 'selected' : ''}>${esc(opcaoTxt(o))}</option>`).join('')}</select>`;
+}
+
+function campoEdicao(campo, valor, opcoes) {
+  if (opcoes?.length) return selectSimples(opcoes, valor, 'val-cel');
+  if (/^data/.test(campo) || /^validade/.test(campo)) return `<input type="date" class="val-cel" value="${esc(valor)}">`;
+  return `<input class="val-cel" value="${esc(valor)}" maxlength="500">`;
+}
+
+// Célula de item editável só se o campo existe no arquivo
+function celulaItem(it, campo, valor, controle) {
+  const caminho = it.caminhos?.[campo];
+  if (!caminho) return esc(valor || '');
+  return `<span class="val-editavel" data-caminho="${esc(caminho)}" data-orig="${esc(valor)}">${controle}</span>`;
+}
+
+async function abrirGuia(item, numero, rolar = true) {
+  if (!numero) return avisar('Digite o número da guia no prestador.', true);
+  const fd = new FormData();
+  fd.append('arquivo', item.arquivo, item.nome);
+  fd.append('numero', numero);
+  const resp = await api('/api/validador/guia', { method: 'POST', body: fd });
+  item.guia = { numero, guias: resp.guias };
+  item.guiaAberto = true;
+  mostrarValidador();
+  if (rolar) document.querySelector(`[data-val-salvar-guia="${item.id}"]`)?.closest('.val-guia')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+// Prévia do total enquanto digita (a conta de verdade é feita no servidor)
+function previaItem(linha) {
+  const num = (v) => parseFloat(String(v).replace(',', '.'));
+  const q0 = num(linha.dataset.q), u0 = num(linha.dataset.u), t0 = num(linha.dataset.t), red = num(linha.dataset.red) || 1;
+  const q = num(linha.querySelector('[data-item-q]').value), u = num(linha.querySelector('[data-item-u]').value);
+  const cel = linha.querySelector('.val-total-item');
+  if (!(q > 0) || !(u >= 0)) { cel.textContent = '—'; return; }
+  const t = (u === u0 && q0 > 0) ? t0 * q / q0 : q * u * red;
+  const mudou = Math.abs(t - t0) >= 0.005 || q !== q0 || u !== u0;
+  cel.innerHTML = mudou ? `<s>${moeda(t0)}</s> <b>${moeda(Math.round(t * 100) / 100)}</b>` : moeda(t0);
+  linha.classList.toggle('mudou', mudou);
+}
+
+async function salvarGuia(item, caixa) {
+  const lista = [];
+  caixa.querySelectorAll('[data-orig]').forEach((el) => {
+    const ctrl = el.querySelector('input, select');
+    const v = ctrl.value.trim();
+    if (v !== el.dataset.orig) lista.push({ tipo: 'valor', caminho: el.dataset.caminho, valor: v });
+  });
+  caixa.querySelectorAll('tr[data-caminho]').forEach((tr) => {
+    const q = tr.querySelector('[data-item-q]').value.trim().replace(',', '.');
+    const u = tr.querySelector('[data-item-u]').value.trim().replace(',', '.');
+    if (q !== tr.dataset.q || u !== tr.dataset.u) {
+      lista.push({ tipo: 'item', caminho: tr.dataset.caminho, quantidade: q, ...(u !== tr.dataset.u ? { valorUnitario: u } : {}) });
+    }
+  });
+  // Mesmo sem mexer em item, recalcula os totais da guia (acerta divergência)
+  if (!lista.length) {
+    const g = item.guia.guias[[...caixa.parentElement.querySelectorAll('.val-guia')].indexOf(caixa)];
+    lista.push({ tipo: 'totais', caminho: g.caminho });
+  }
+  await aplicarCorrecoes(item, lista);
+}
+
+async function aplicarCorrecoes(item, alteracoes) {
+  const fd = new FormData();
+  fd.append('arquivo', item.arquivo, item.nome);
+  fd.append('alteracoes', JSON.stringify(alteracoes));
+  const resp = await api('/api/validador/corrigir', { method: 'POST', body: fd });
+  const bytes = Uint8Array.from(atob(resp.xml), (ch) => ch.charCodeAt(0));
+  item.original ||= item.arquivo;
+  item.arquivo = new File([bytes], item.nome, { type: 'text/xml' });
+  item.alteracoes = (item.alteracoes || 0) + resp.aplicadas;
+  item.r = resp.resultado;
+  mostrarValidador();
+  // A guia aberta é relida do arquivo novo (valores e totais atualizados)
+  if (item.guia) { try { await abrirGuia(item, item.guia.numero, false); } catch { item.guia = null; mostrarValidador(); } }
+  if (resp.avisos?.length) avisar(resp.avisos.join(' '), true);
+  else avisar(resp.aplicadas ? `${resp.aplicadas} alteraç${resp.aplicadas > 1 ? 'ões aplicadas' : 'ão aplicada'}. Hash recalculado.` : 'Nada mudou.', !resp.aplicadas);
+}
+
+function correcoesDoCartao(item, cartao) {
+  const lista = [];
+  cartao.querySelectorAll('.val-fix').forEach((f) => {
+    const e = item.r.erros[+f.dataset.i];
+    const valor = f.querySelector('[data-val-novo]').value.trim();
+    if (!e || !valor) return;
+    if (e.correcao.tipo === 'valor') {
+      if (valor !== e.valor) lista.push({ tipo: 'valor', caminho: e.caminho, valor });
+    } else {
+      lista.push({ tipo: 'inserir', caminho: e.caminho, onde: e.correcao.onde, campo: f.querySelector('[data-val-campo]').value, valor });
+    }
+  });
+  return lista;
+}
+
+function baixarArquivo(arquivo, nome) {
+  const url = URL.createObjectURL(arquivo);
+  const a = Object.assign(document.createElement('a'), { href: url, download: nome });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function mostrarValidador() {
+  const el = $('#val-lista');
+  if (!el) return;
+  const prontos = resultadosVal.filter((i) => i.r);
+  const ok = prontos.filter((i) => situacaoVal(i.r).cls === 'ok').length;
+  el.innerHTML = (prontos.length > 1 ? `<div class="val-placar"><b>${prontos.length} arquivos</b><span class="val-selo ok">${ok} válido${ok === 1 ? '' : 's'}</span>
+      ${prontos.length - ok ? `<span class="val-selo erro">${prontos.length - ok} com problema</span>` : ''}
+      <button class="btn btn-claro btn-mini" data-val-limpar>Limpar</button></div>` : '')
+    + resultadosVal.map(cartaoVal).join('');
+}
+
+function filtrarErros(campo) {
+  const t = campo.value.trim().toLowerCase();
+  const caixa = campo.closest('.val-erros');
+  caixa.querySelectorAll('.val-erro').forEach((e) => e.classList.toggle('oculto', !!t && !e.dataset.busca.includes(t)));
+  caixa.querySelectorAll('.val-grupo').forEach((g) => {
+    const algum = g.querySelector('.val-erro:not(.oculto)');
+    g.classList.toggle('oculto', !algum);
+    if (t && algum) g.open = true;
+  });
+}
+
+async function baixarComHash(item) {
+  const pm = await import(`./pm.js${new URL(import.meta.url).search}`);
+  const texto = pm.bytesParaTexto(new Uint8Array(await item.arquivo.arrayBuffer()));
+  if (!/<ans:hash>[\s\S]*?<\/ans:hash>/.test(texto)) return avisar('O arquivo não tem a tag ans:hash.', true);
+  const hash = pm.hashTiss(texto);
+  const novo = texto.replace(/(<ans:hash>)[\s\S]*?(<\/ans:hash>)/, `$1${hash.toUpperCase()}$2`);
+  const url = URL.createObjectURL(new Blob([pm.textoParaBytes(novo)], { type: 'text/xml' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: item.nome.replace(/\.xml$/i, '') + '_hash.xml' });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  avisar('Arquivo baixado com o hash recalculado.');
+}
+
+function cliqueValidador(e) {
+  const resumo = e.target.closest('summary[data-val-ajuste]');
+  if (resumo) { const it = resultadosVal.find((i) => i.id === resumo.dataset.valAjuste); if (it) it[resumo.dataset.qual || 'ajusteAberto'] = !resumo.parentElement.open; return; }
+  const b = e.target.closest('button');
+  if (!b) return;
+  const achar = (id) => resultadosVal.find((i) => i.id === id);
+  if (b.dataset.valTirar) { resultadosVal = resultadosVal.filter((i) => i.id !== b.dataset.valTirar); mostrarValidador(); }
+  else if (b.dataset.valLimpar !== undefined) { resultadosVal = []; mostrarValidador(); }
+  else if (b.dataset.valRefazer) {
+    const item = achar(b.dataset.valRefazer);
+    resultadosVal = resultadosVal.filter((i) => i !== item);
+    validarArquivos([item.arquivo]);
+  } else if (b.dataset.valHash) tentar(baixarComHash)(achar(b.dataset.valHash));
+  else if (b.dataset.valBuscarGuia) {
+    const item = achar(b.dataset.valBuscarGuia);
+    tentar(abrirGuia)(item, b.parentElement.querySelector('[data-val-numero]').value.trim());
+  } else if (b.dataset.valAbrirGuia) tentar(abrirGuia)(achar(b.dataset.valAbrirGuia), b.dataset.numero);
+  else if (b.dataset.valTotais) tentar(aplicarCorrecoes)(achar(b.dataset.valTotais), [{ tipo: 'totais', caminho: b.dataset.caminho }]);
+  else if (b.dataset.valSalvarGuia) tentar(salvarGuia)(achar(b.dataset.valSalvarGuia), b.closest('.val-guia'));
+  else if (b.dataset.valAplicar) {
+    const item = achar(b.dataset.valAplicar);
+    const lista = correcoesDoCartao(item, b.closest('.val-cartao'));
+    if (!lista.length) return avisar('Preencha pelo menos um campo para corrigir.', true);
+    tentar(aplicarCorrecoes)(item, lista);
+  } else if (b.dataset.valRemoverSenha) {
+    const item = achar(b.dataset.valRemoverSenha);
+    const guia = b.closest('.val-troca').querySelector('[data-senha-guia-rem]').value;
+    const qual = guia ? `da guia ${guia}` : `de todas as ${item.r.resumo.comSenha} guias com senha`;
+    if (!confirm(`Remover a senha ${qual}? Dá para desfazer com "Desfazer tudo".`)) return;
+    tentar(aplicarCorrecoes)(item, [{ tipo: 'remover', campo: 'senha', guia }]);
+  } else if (b.dataset.valColocarSenha) {
+    const item = achar(b.dataset.valColocarSenha);
+    const linha = b.closest('.val-troca');
+    const guia = linha.querySelector('[data-senha-guia-por]').value, valor = linha.querySelector('[data-senha-valor]').value.trim();
+    if (!guia || !valor) return avisar('Escolha a guia e digite a senha.', true);
+    tentar(aplicarCorrecoes)(item, [{ tipo: 'senha', guia, valor }]);
+  } else if (b.dataset.valTrocar) {
+    const item = achar(b.dataset.valTrocar);
+    const linha = b.closest('.val-troca');
+    const para = linha.querySelector('[data-para]').value.trim();
+    if (!para) return avisar('Escolha o valor novo.', true);
+    tentar(aplicarCorrecoes)(item, [{ tipo: 'trocar', campo: linha.dataset.campo, de: linha.querySelector('[data-de]').value,
+      para, guia: linha.querySelector('[data-guia]')?.value || '' }]);
+  } else if (b.dataset.valBaixar) {
+    const item = achar(b.dataset.valBaixar);
+    baixarArquivo(item.arquivo, item.nome.replace(/\.xml$/i, '') + '_corrigido.xml');
+  } else if (b.dataset.valDesfazer) {
+    const item = achar(b.dataset.valDesfazer);
+    resultadosVal = resultadosVal.filter((i) => i !== item);
+    validarArquivos([item.original || item.arquivo]);
+  } else if (b.dataset.valCopiar) {
+    const item = achar(b.dataset.valCopiar);
+    const txt = item.r.erros.map((x) => `${x.guia ? `Guia ${x.guia.numero} · ` : ''}linha ${x.linha} · ${x.campo}: ${x.mensagem}`).join('\n');
+    navigator.clipboard.writeText(`${item.nome}\n${txt}`).then(() => avisar('Lista copiada.'), () => avisar('Não deu para copiar.', true));
+  }
 }
 
 const ROTULOS_PM = { pacote98: 'Pacote → 98', consulta: 'Consulta (tabela)', senha: 'Senha removida', tipoAtendimento: 'tipoAtendimento', duplicadas: 'Duplicadas', viaAcesso: 'Via de acesso', capsulotomia: 'Capsulotomia', executante: 'Executante' };
