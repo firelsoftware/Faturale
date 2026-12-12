@@ -822,6 +822,10 @@ p.pt-pendente { display: block; padding: 8px 10px; font-size: 13.5px; }
 .val-diverg > b { color: #7a5600; }
 .val-diverg-linha { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .val-diverg-linha span { margin-right: auto; }
+.val-regra { background: #eef4ff; border-color: #c9dafc; }
+.val-regra > b { color: var(--azul); }
+.val-regra small, .val-regras-outras small { color: var(--texto-2); }
+.val-regras-outras { flex-direction: column; align-items: stretch; }
 .val-guia-busca { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-top: 1px solid #eef1f6; flex-wrap: wrap; }
 .val-guia-busca input { padding: 7px 10px; border: 1px solid var(--borda); border-radius: 8px; min-width: 240px; font: inherit; }
 .val-guia { border-top: 1px solid #eef1f6; padding: 12px 14px; }

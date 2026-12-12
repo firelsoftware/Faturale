@@ -2318,6 +2318,7 @@ function cartaoVal(item) {
     </div>
     ${r.avisos.map((a) => `<div class="val-aviso">${esc(a)}</div>`).join('')}
     ${chips ? `<div class="val-resumo">${chips}</div>` : ''}
+    ${avisoRegras(item)}
     ${avisoDivergencias(item)}
     ${editarGuia(item)}
     ${ajusteLote(item)}
@@ -2376,6 +2377,7 @@ function ajusteLote(item) {
     </div>`;
   return `<details class="val-ajuste" ${item.ajusteAberto ? 'open' : ''}>
     <summary data-val-ajuste="${item.id}"><b>Ajustar em todo o lote</b><span>senhas, código da tabela, tipo de atendimento e outros de uma vez</span></summary>
+    ${(r.regras || []).filter((g) => !g.doConvenio).length ? `<div class="val-troca val-regras-outras">${r.regras.filter((g) => !g.doConvenio).map((g) => linhaRegra(item, g)).join('')}</div>` : ''}
     ${senhas}
     ${campos.map(([campo, d]) => `<div class="val-troca" data-campo="${esc(campo)}">
       <div class="val-troca-nome"><b>${esc(CAMPOS_VAL[campo] || campo)}</b>
@@ -2391,6 +2393,20 @@ function ajusteLote(item) {
 const valorTxt = (v) => (v === '' || v == null || Number.isNaN(+v) ? (v || '—') : moeda(+v));
 const NOMES_TOTAL = { valorProcedimentos: 'Procedimentos', valorDiarias: 'Diárias', valorTaxasAlugueis: 'Taxas e aluguéis', valorMateriais: 'Materiais',
   valorMedicamentos: 'Medicamentos', valorOPME: 'OPME', valorGasesMedicinais: 'Gases medicinais', valorTotalGeral: 'Total geral', valorTotalHonorarios: 'Total de honorários' };
+
+// Regras temporárias por convênio (ex.: CASSI, voltar o reajuste de 3%)
+function linhaRegra(item, g) {
+  const feita = item.regrasFeitas?.includes(g.chave);
+  const info = feita ? 'Já aplicada neste arquivo.'
+    : `${g.noPeriodo} guia${g.noPeriodo === 1 ? '' : 's'} no período${g.depois ? ` · ${g.depois} depois (ficam como estão)` : ''}${g.semData ? ` · ${g.semData} sem data` : ''}`;
+  return `<div class="val-diverg-linha"><span><b>${esc(g.nome)}</b> · ${esc(g.descricao)}<br><small>${info}</small></span>
+    <button class="btn btn-claro btn-mini" data-val-regra="${item.id}" data-chave="${esc(g.chave)}" ${feita || !g.noPeriodo ? 'disabled' : ''}>${feita ? 'Aplicada' : 'Aplicar regra'}</button></div>`;
+}
+function avisoRegras(item) {
+  const regras = (item.r.regras || []).filter((g) => g.doConvenio);
+  if (!regras.length) return '';
+  return `<div class="val-diverg val-regra"><b>Regra temporária deste convênio</b>${regras.map((g) => linhaRegra(item, g)).join('')}</div>`;
+}
 
 function avisoDivergencias(item) {
   const d = item.r.divergencias || [];
@@ -2516,8 +2532,8 @@ async function aplicarCorrecoes(item, alteracoes) {
   mostrarValidador();
   // A guia aberta é relida do arquivo novo (valores e totais atualizados)
   if (item.guia) { try { await abrirGuia(item, item.guia.numero, false); } catch { item.guia = null; mostrarValidador(); } }
-  if (resp.avisos?.length) avisar(resp.avisos.join(' '), true);
-  else avisar(resp.aplicadas ? `${resp.aplicadas} alteraç${resp.aplicadas > 1 ? 'ões aplicadas' : 'ão aplicada'}. Hash recalculado.` : 'Nada mudou.', !resp.aplicadas);
+  const feito = resp.aplicadas ? `${resp.aplicadas} alteraç${resp.aplicadas > 1 ? 'ões aplicadas' : 'ão aplicada'}. Hash recalculado.` : 'Nada mudou.';
+  avisar([feito, ...(resp.avisos || [])].join(' '), !resp.aplicadas);
 }
 
 function correcoesDoCartao(item, cartao) {
@@ -2596,6 +2612,18 @@ function cliqueValidador(e) {
   } else if (b.dataset.valAbrirGuia) tentar(abrirGuia)(achar(b.dataset.valAbrirGuia), b.dataset.numero);
   else if (b.dataset.valTotais) tentar(aplicarCorrecoes)(achar(b.dataset.valTotais), [{ tipo: 'totais', caminho: b.dataset.caminho }]);
   else if (b.dataset.valSalvarGuia) tentar(salvarGuia)(achar(b.dataset.valSalvarGuia), b.closest('.val-guia'));
+  else if (b.dataset.valRegra) {
+    const item = achar(b.dataset.valRegra);
+    const g = (item.r.regras || []).find((x) => x.chave === b.dataset.chave);
+    if (!g) return;
+    const outro = g.doConvenio ? '' : '\n\nAtenção: este lote não parece ser desse convênio (registro ANS diferente).';
+    if (!confirm(`${g.nome}\n\n${g.descricao}\n\nVale para ${g.noPeriodo} guia${g.noPeriodo === 1 ? '' : 's'}. Totais e hash são recalculados. Dá para desfazer com "Desfazer tudo".${outro}`)) return;
+    tentar(async () => {
+      await aplicarCorrecoes(item, [{ tipo: 'regra', regra: g.chave }]);
+      item.regrasFeitas = [...(item.regrasFeitas || []), g.chave];
+      mostrarValidador();
+    })();
+  }
   else if (b.dataset.valTirarGuia) {
     const item = achar(b.dataset.valTirarGuia);
     const { numero, carteira, valor, caminho } = b.dataset;

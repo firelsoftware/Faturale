@@ -1,3 +1,4 @@
+import re
 import hashlib
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -336,3 +337,63 @@ class TirarGuiaTests(TestCase):
         _, n, avisos = corrigir(raw, [{'tipo': 'tirar_guia', 'caminho': cart['caminho']}])
         self.assertEqual(n, 0)
         self.assertTrue(avisos)
+
+
+class RegraCassiTests(TestCase):
+    def _guia(self, numero, data, unit='246.32', qtd='1'):
+        from decimal import Decimal
+        total = f"{(Decimal(unit) * Decimal(qtd)):.2f}"
+        g = guia_sadt(numero)
+        g = re.sub(r'<ans:dataExecucao>[^<]*</ans:dataExecucao>', f'<ans:dataExecucao>{data}</ans:dataExecucao>', g)
+        g = re.sub(r'<ans:quantidadeExecutada>[^<]*</ans:quantidadeExecutada>', f'<ans:quantidadeExecutada>{qtd}</ans:quantidadeExecutada>', g)
+        g = re.sub(r'<ans:valorUnitario>[^<]*</ans:valorUnitario>', f'<ans:valorUnitario>{unit}</ans:valorUnitario>', g)
+        g = re.sub(r'(<ans:procedimentoExecutado>.*?)<ans:valorTotal>[^<]*</ans:valorTotal>', rf'\g<1><ans:valorTotal>{total}</ans:valorTotal>', g, flags=re.S)
+        g = re.sub(r'<ans:valorProcedimentos>[^<]*', f'<ans:valorProcedimentos>{total}', g)
+        g = re.sub(r'<ans:valorTotalGeral>[^<]*', f'<ans:valorTotalGeral>{total}', g)
+        return g
+
+    def test_volta_3_por_cento_ate_10_11_e_deixa_o_resto(self):
+        from .validador_tiss import detalhar_guia
+        raw = lote_401(self._guia('41', '2026-11-10'), self._guia('42', '2026-11-11'), self._guia('43', '2026-10-01', '100.00', '2'))
+        r = validar(raw, 'x')
+        self.assertTrue(r['estruturaOk'], r['erros'])
+        regra = next(g for g in r['regras'] if g['chave'] == 'cassi_3')
+        self.assertEqual((regra['noPeriodo'], regra['depois']), (2, 1))
+        novo, n, avisos = corrigir(raw, [{'tipo': 'regra', 'regra': 'cassi_3'}])
+        self.assertEqual(n, 2)
+        self.assertTrue(any('depois de 10/11/2026' in a for a in avisos))
+        g41, g42, g43 = (detalhar_guia(novo, x)[0] for x in ('41', '42', '43'))
+        self.assertEqual((g41['itens'][0]['valorUnitario'], g41['itens'][0]['valorTotal']), ('239.15', '239.15'))
+        self.assertEqual(g41['totais']['valorTotalGeral'], '239.15')
+        self.assertEqual(g42['itens'][0]['valorUnitario'], '246.32')  # 11/11: fica
+        self.assertEqual((g43['itens'][0]['valorUnitario'], g43['itens'][0]['valorTotal']), ('97.09', '194.18'))
+        r = validar(novo, 'x')
+        self.assertTrue(r['estruturaOk'], r['erros'])
+        self.assertTrue(r['hash']['confere'])
+        self.assertFalse(r['divergencias'])
+
+    def test_volta_exato_para_qualquer_valor_reajustado(self):
+        from decimal import Decimal, ROUND_HALF_UP
+        from .validador_tiss import _voltar_reajuste
+        from lxml import etree
+        for c in range(1, 200001, 7):
+            antigo = Decimal(c) / 100
+            novo = (antigo * Decimal('1.03')).quantize(Decimal('0.01'), ROUND_HALF_UP)
+            volta = (novo / Decimal('1.03')).quantize(Decimal('0.01'), ROUND_HALF_UP)
+            self.assertEqual(volta, antigo, c)
+
+    def test_material_nao_muda(self):
+        from .validador_tiss import detalhar_guia
+        desp = ('<ans:outrasDespesas><ans:despesa><ans:sequencialItem>2</ans:sequencialItem><ans:codigoDespesa>03</ans:codigoDespesa>'
+                '<ans:servicosExecutados><ans:dataExecucao>2026-11-01</ans:dataExecucao><ans:codigoTabela>19</ans:codigoTabela>'
+                '<ans:codigoProcedimento>123</ans:codigoProcedimento><ans:quantidadeExecutada>1</ans:quantidadeExecutada><ans:unidadeMedida>036</ans:unidadeMedida>'
+                '<ans:reducaoAcrescimo>1.00</ans:reducaoAcrescimo><ans:valorUnitario>10.30</ans:valorUnitario><ans:valorTotal>10.30</ans:valorTotal>'
+                '<ans:descricaoProcedimento>SERINGA</ans:descricaoProcedimento></ans:servicosExecutados></ans:despesa></ans:outrasDespesas>')
+        g = self._guia('44', '2026-11-01').replace('</ans:procedimentosExecutados>', '</ans:procedimentosExecutados>' + desp)
+        novo, n, _ = corrigir(lote_401(g), [{'tipo': 'regra', 'regra': 'cassi_3'}])
+        self.assertEqual(n, 1)
+        d = detalhar_guia(novo, '44')[0]
+        mat = next(i for i in d['itens'] if i['tipo'] == 'despesa')
+        self.assertEqual(mat['valorTotal'], '10.30')
+        self.assertEqual(d['totais']['valorProcedimentos'], '239.15')
+        self.assertEqual(d['totais']['valorTotalGeral'], '249.45')

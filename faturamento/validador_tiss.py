@@ -563,6 +563,7 @@ def validar(raw, nome=''):
                          'opcoes': opcoes(versao, c, odonto)}
     r['campos'] = campos
     r['divergencias'] = divergencias(raiz)
+    r['regras'] = regras_do_lote(raiz, r['resumo'].get('registroANS', ''))
 
     # Hash
     informado = _texto(raiz, 'hash')
@@ -629,7 +630,8 @@ def corrigir(raw, alteracoes):
     alteracoes: [{tipo: 'valor', caminho, valor}
                  {tipo: 'inserir', caminho, onde: 'antes'|'dentro', campo, valor}
                  {tipo: 'trocar', campo, de, para, guia?}
-                 {tipo: 'tirar_guia', caminho da guia}: tira o atendimento inteiro do lote]
+                 {tipo: 'tirar_guia', caminho da guia}: tira o atendimento inteiro do lote
+                 {tipo: 'regra', regra: chave de REGRAS_TEMPORARIAS}]
     """
     if not isinstance(alteracoes, list) or not alteracoes:
         raise ValueError('Nenhuma alteração.')
@@ -681,6 +683,12 @@ def corrigir(raw, alteracoes):
                 for g in guias:
                     planos.append(('senha', g, valor))
             continue
+        if tipo == 'regra':
+            if str(a.get('regra') or '') not in REGRAS_TEMPORARIAS:
+                avisos.append('Regra desconhecida.')
+                continue
+            planos.append(('regra', a['regra'], None))
+            continue
         if tipo == 'tirar_guia':
             el = achar(raiz, a.get('caminho'))
             if el is None or _guia_el(el) is not el:
@@ -724,10 +732,14 @@ def corrigir(raw, alteracoes):
             planos.append(('inserir', el, (a.get('onde') == 'antes', campo, _limpo(a.get('valor')))))
 
     # A guia sai por último: assim os caminhos das outras alterações continuam valendo
-    planos.sort(key=lambda p: p[0] == 'tirar_guia')
+    planos.sort(key=lambda p: {'regra': 1, 'tirar_guia': 2}.get(p[0], 0))
     aplicadas = 0
     for tipo, alvo, dado in planos:
-        if tipo == 'tirar_guia':
+        if tipo == 'regra':
+            n, av = aplicar_regra(raiz, alvo)
+            aplicadas += n
+            avisos.extend(av)
+        elif tipo == 'tirar_guia':
             pai = alvo.getparent()
             anterior = alvo.getprevious()
             if anterior is not None and alvo.getnext() is None:
@@ -818,3 +830,97 @@ def _serializar(raiz, original):
     fim = original[len(original.rstrip()):]
     corpo = etree.tostring(raiz, encoding=encoding, xml_declaration=False)
     return inicio + corpo + fim
+
+
+# ---------- Regras temporárias por convênio ----------
+# Cada regra volta um reajuste nos procedimentos das guias atendidas até uma data.
+# Para desligar uma regra, basta tirá-la daqui.
+REGRAS_TEMPORARIAS = {
+    'cassi_3': {
+        'nome': 'CASSI: voltar o reajuste de 3%',
+        'descricao': 'Procedimentos das guias atendidas até 10/11/2026: valor ÷ 1,03. Materiais, medicamentos, taxas e OPME ficam como estão.',
+        'registroANS': '346659',
+        'fator': Decimal('1.03'),
+        'ate': '2026-11-10',
+    },
+}
+
+_DATAS_ATENDIMENTO = ('dataAutorizacao', 'dataSolicitacao', 'dataInicioFaturamento', 'dataEmissaoGuia')
+
+
+def data_atendimento(guia):
+    """Data do atendimento da guia: a primeira data de execução; sem ela, autorização, solicitação..."""
+    datas = sorted((e.text or '').strip()[:10] for e in guia.iter(f'{{{NS}}}dataExecucao') if (e.text or '').strip())
+    if datas:
+        return datas[0]
+    for nome in _DATAS_ATENDIMENTO:
+        el = next(guia.iter(f'{{{NS}}}{nome}'), None)
+        if el is not None and (el.text or '').strip():
+            return el.text.strip()[:10]
+    return ''
+
+
+def _voltar_reajuste(item, fator):
+    """Divide o valor do procedimento pelo fator. Devolve se mudou."""
+    t_el, u_el = _filho(item, 'valorTotal'), _filho(item, 'valorUnitario')
+    t_velho = _dec(t_el.text)
+    if t_velho is None:
+        return False
+    u_velho = _dec(u_el.text) if u_el is not None else None
+    q = _dec(_texto(item, 'quantidadeExecutada'))
+    red = _dec(_texto(item, 'reducaoAcrescimo')) or Decimal(1)
+    if u_velho is not None:
+        u_novo = (u_velho / fator).quantize(_CENTAVO, ROUND_HALF_UP)
+        u_el.text = f'{u_novo:.2f}'
+        # se o total do arquivo é quantidade × unitário × redução, segue a mesma conta; senão, divide o total
+        if q is not None and (q * u_velho * red).quantize(_CENTAVO, ROUND_HALF_UP) == t_velho:
+            t_novo = q * u_novo * red
+        else:
+            t_novo = t_velho / fator
+    else:
+        t_novo = t_velho / fator
+    t_el.text = f'{t_novo.quantize(_CENTAVO, ROUND_HALF_UP):.2f}'
+    return t_el.text != f'{t_velho:.2f}' or (u_velho is not None and u_el.text != f'{u_velho:.2f}')
+
+
+def aplicar_regra(raiz, chave):
+    """Aplica uma regra temporária no lote. Devolve (itens mudados, avisos)."""
+    regra = REGRAS_TEMPORARIAS.get(chave)
+    if not regra:
+        return 0, ['Regra desconhecida.']
+    mudados, guias_mudadas, depois, sem_data = 0, 0, 0, []
+    for g in _guias_el(raiz):
+        data = data_atendimento(g)
+        if not data:
+            sem_data.append(_texto(g, 'numeroGuiaPrestador') or 's/ número')
+            continue
+        if data > regra['ate']:
+            depois += 1
+            continue
+        n = sum(_voltar_reajuste(i, regra['fator']) for i in _itens(g) if _total_da_categoria(i) == 'valorProcedimentos')
+        if n:
+            recalcular_totais(g)
+            mudados += n
+            guias_mudadas += 1
+    avisos = []
+    if depois:
+        avisos.append(f'{depois} guia{"s" if depois > 1 else ""} atendida{"s" if depois > 1 else ""} depois de {regra["ate"][8:10]}/{regra["ate"][5:7]}/{regra["ate"][:4]} ficou como estava.')
+    if sem_data:
+        avisos.append(f'Sem data de atendimento (não mexi): guia {", ".join(sem_data[:20])}.')
+    return mudados, avisos
+
+
+def regras_do_lote(raiz, registro_ans):
+    """Regras temporárias que podem valer para o lote, com quantas guias entram no período."""
+    saida = []
+    guias = _guias_el(raiz)
+    for chave, regra in REGRAS_TEMPORARIAS.items():
+        datas = [data_atendimento(g) for g in guias]
+        saida.append({
+            'chave': chave, 'nome': regra['nome'], 'descricao': regra['descricao'],
+            'doConvenio': registro_ans == regra['registroANS'],
+            'noPeriodo': sum(1 for d in datas if d and d <= regra['ate']),
+            'depois': sum(1 for d in datas if d and d > regra['ate']),
+            'semData': sum(1 for d in datas if not d),
+        })
+    return saida
