@@ -1753,6 +1753,7 @@ function telaPop() {
   const eu = estado.usuario;
   const s = estadoConv;
   const podeEditar = eu.abas.includes('gestao');
+  const podeImportar = podeEditar || eu.perfil === 'ti';
   if (!popInfo) { carregarPopInfo().then(telaPop).catch((e) => avisar(e.message, true)); $('#conteudo').innerHTML = '<div class="vazio">Carregando…</div>'; return; }
   const rot = popInfo.etiquetas;
   const termo = s.popBusca.trim().toLowerCase();
@@ -1768,7 +1769,7 @@ function telaPop() {
     ${popPrevia ? previaPop() : ''}
     <div class="cartao">
       <div class="pop-cab"><div><b>POP</b> <small class="apagado">${quando}</small></div>
-        ${podeEditar ? `<label class="btn btn-claro btn-mini">Importar POP (.odt)<input type="file" accept=".odt" id="pop-arquivo" hidden></label>` : ''}</div>
+        ${podeImportar ? `<label class="btn btn-claro btn-mini">Importar POP (.odt)<input type="file" accept=".odt" id="pop-arquivo" hidden></label>` : ''}</div>
       ${popInfo.texto ? `<details class="pop-geral"><summary>Regras gerais do POP</summary><div class="pop-texto">${textoPop(popInfo.texto)}</div></details>` : ''}
       <div class="campo" style="margin:10px 0"><input id="pop-busca" value="${esc(s.popBusca)}" placeholder="Buscar convênio ou texto do POP (ex.: Benner, certidão, quinta)"></div>
       <div class="pop-filtros">${chip('hoje', 'Vai hoje')}${chip('diario', 'Diários')}${rot.map(([k, v]) => chip(k, v)).join('')}${chip('sem_pop', 'Sem POP')}

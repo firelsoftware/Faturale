@@ -2054,6 +2054,11 @@ def usuario_anonimizar(request, pk):
 
 
 # ---------- POP da remessa ----------
+def pode_importar_pop(u):
+    """Importar o POP: gestão (supervisão, coordenação, diretoria) e TI."""
+    return u.pode('gestao') or u.perfil == 'ti'
+
+
 @api(None, ('GET',))
 def pop_geral(request):
     from .models import PopGeral
@@ -2065,8 +2070,10 @@ def pop_geral(request):
                          'etiquetas': ETIQUETAS})
 
 
-@api('gestao', ('POST',))
+@api(None, ('POST',))
 def pop_ler(request):
+    if not pode_importar_pop(request.user):
+        return erro('Sem acesso.', 403)
     """Lê o .odt do POP e devolve as seções já casadas com os convênios (nada é gravado)."""
     from .pop import ETIQUETAS, ler_pop
     arquivo = request.FILES.get('arquivo')
@@ -2081,8 +2088,10 @@ def pop_ler(request):
     return JsonResponse({'geral': geral, 'secoes': secoes, 'etiquetas': ETIQUETAS, 'arquivo': arquivo.name[:200]})
 
 
-@api('gestao', ('POST',))
+@api(None, ('POST',))
 def pop_gravar(request):
+    if not pode_importar_pop(request.user):
+        return erro('Sem acesso.', 403)
     """Grava o POP: regras gerais e, para cada convênio enviado, o texto e as etiquetas."""
     from django.db import transaction
     from .models import PopGeral

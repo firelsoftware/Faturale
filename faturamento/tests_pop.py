@@ -107,3 +107,14 @@ class PopApiTests(TestCase):
                             content_type='application/json')
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(r.json()['pop_etiquetas'], ['portal'])
+
+
+class PopTiTests(TestCase):
+    def test_ti_importa_pop(self):
+        ti = Usuario.objects.create_user('ti', password='x', perfil='ti', trocar_senha=False)
+        c = Convenio.objects.create(nome='STF')
+        self.client.force_login(ti)
+        f = io.BytesIO(odt(*LINHAS)); f.name = 'pop.odt'
+        self.assertEqual(self.client.post('/api/pop/ler', {'arquivo': f}).status_code, 200)
+        r = self.client.post('/api/pop/gravar', {'convenios': [{'id': c.id, 'pop': 'Escanear', 'etiquetas': ['escaneado']}]}, content_type='application/json')
+        self.assertEqual(r.json()['convenios'], 1)
