@@ -131,7 +131,8 @@ def _titulo(linha):
         return None
     nome = m.group(1).strip()
     # título é nome curto, não frase ("Escanear todas as faturas. CAPESESP – Portal" não é título)
-    if _NAO.match(nome) or '. ' in nome or (len(nome.split()) > 6 and nome != nome.upper()):
+    frase = '. ' in nome and re.search(r'[a-zà-ÿ]', nome.split('. ')[0])  # 'anexar no site. CAPESESP' é frase; 'ALLIANZ W. CARE' não
+    if _NAO.match(nome) or frase or (len(nome.split()) > 6 and nome != nome.upper()):
         return None
     return m
 
