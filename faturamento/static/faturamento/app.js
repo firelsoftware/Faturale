@@ -90,10 +90,11 @@ const ICONES = {
   usuarios: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.2A6.5 6.5 0 0 1 21.5 20"/>',
   regras: '<path d="M9 3h6a1 1 0 0 1 1 1v1h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2V4a1 1 0 0 1 1-1z"/><path d="M9 11h6M9 15h4"/>',
   validador: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+  bh: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/><path d="M19 4v4M17 6h4"/>',
   upload: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
 };
 const icone = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONES[n]}</svg>`;
-const NOMES_ABAS = { inicio: 'Visão geral', faturamento: 'Fatura', minha: 'Minha produção', xml: 'XML', calendario: 'Calendário', convenios: 'Convênios', regras: 'Regras', pm: 'PM (XML)', validador: 'Validador TISS', gestao: 'Gestão', producao: 'Relatórios', coordenacao: 'Coordenação', diretoria: 'Diretoria' , usuarios: 'Usuários' };
+const NOMES_ABAS = { inicio: 'Visão geral', faturamento: 'Fatura', minha: 'Minha produção', xml: 'XML', calendario: 'Calendário', convenios: 'Convênios', regras: 'Regras', pm: 'PM (XML)', validador: 'Validador TISS', gestao: 'Gestão', producao: 'Relatórios', coordenacao: 'Coordenação', diretoria: 'Diretoria' , usuarios: 'Usuários', bh: 'BH+' };
 
 // ---------- Estado ----------
 const estado = { usuario: null, convenios: [], faturistas: [], aba: null };
@@ -427,7 +428,7 @@ function abrirAba(aba) {
   carregarAlertas();
   vivo.pendente = false;
   verificarMudancas();
-  const telas = { inicio: telaInicio, faturamento: telaFaturamento, xml: telaXml, calendario: telaCalendario, convenios: telaConvenios, pm: telaPm, validador: telaValidador, minha: telaMinha, gestao: telaGestao, producao: telaCoordenacao, coordenacao: telaCoordenacao, diretoria: telaDiretoria , usuarios: telaUsuarios , regras: telaRegras };
+  const telas = { inicio: telaInicio, faturamento: telaFaturamento, xml: telaXml, calendario: telaCalendario, convenios: telaConvenios, pm: telaPm, validador: telaValidador, minha: telaMinha, gestao: telaGestao, producao: telaCoordenacao, coordenacao: telaCoordenacao, diretoria: telaDiretoria , usuarios: telaUsuarios , regras: telaRegras, bh: telaBh };
   tentar(telas[aba])();
 }
 
@@ -1855,6 +1856,112 @@ function mudancaPop(e) {
   if (e.target.matches('[data-pop-usar]')) sec.usar = e.target.checked;
   if (e.target.matches('[data-pop-add]') && e.target.value) { const id = Number(e.target.value); if (!sec.ids.includes(id)) sec.ids.push(id); }
   telaPop();
+}
+
+// ---------- BH+ (banco de horas) ----------
+// A pessoa lança "dia, das X às Y" (já combinado) e envia. A coordenação aprova ou recusa.
+// Nada se edita nem se apaga: errou, cancela (enquanto aguarda) e lança de novo. Tudo fica no histórico.
+const horas = (min) => { const m = Math.max(0, Number(min) || 0); return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`; };
+const SELO_BH = { pendente: 'xml-pendente', aprovado: 'conferido', recusado: 'devolvido', cancelado: 'xml-na' };
+const minutosEntre = (a, b) => { if (!a || !b) return 0; const [h1, m1] = a.split(':').map(Number); const [h2, m2] = b.split(':').map(Number); return h2 * 60 + m2 - (h1 * 60 + m1); };
+
+function linhasBh(lista, { pessoa = false, acoes = true, decidir = false } = {}) {
+  if (!lista.length) return '<p class="apagado">Nenhum lançamento.</p>';
+  return `<div class="tabela-caixa"><table><thead><tr>${pessoa ? '<th>Pessoa</th>' : ''}<th>Dia</th><th>Horário</th><th>Total</th><th>Situação</th><th></th></tr></thead><tbody>
+    ${lista.map((l) => `<tr>
+      ${pessoa ? `<td>${esc(l.usuario)}</td>` : ''}
+      <td>${dataBR(l.data)}</td><td>${esc(l.inicio)} às ${esc(l.fim)}</td><td><b>${horas(l.minutos)}</b></td>
+      <td><span class="selo ${SELO_BH[l.situacao]}">${esc(l.rotulo)}</span>${l.decididoPor ? `<br><small class="apagado">${esc(l.decididoPor)} · ${dataHora(l.decididoEm)}</small>` : ''}${l.resposta ? `<br><small>${esc(l.resposta)}</small>` : ''}</td>
+      <td class="bh-acoes">${acoes && decidir && l.podeAprovar ? `<button class="btn btn-primario btn-mini" data-bh-aprovar="${l.id}">Aprovar</button> <button class="btn btn-claro btn-mini" data-bh-recusar="${l.id}">Recusar</button> ` : ''}${acoes && l.podeCancelar ? `<button class="btn btn-claro btn-mini" data-bh-cancelar="${l.id}">Cancelar</button> ` : ''}<button class="link-faq" data-bh-historico="${l.id}">histórico</button></td>
+    </tr>`).join('')}</tbody></table></div>`;
+}
+
+async function telaBh() {
+  const d = await api('/api/bh');
+  const c = $('#conteudo');
+  const aprovar = d.paraAprovar || [];
+  c.innerHTML = `
+    <div class="topo"><div><h1>BH+ ${d.emTeste ? '<span class="selo xml-pendente">em teste</span>' : ''}</h1>
+      <p>Lance as horas a mais já combinadas com a coordenação: o dia e de que horas a que horas. Vai para a coordenação autorizar.
+      Depois de enviado não dá para editar: se errar, cancele enquanto aguarda e lance de novo. Tudo fica registrado.</p></div></div>
+    <div class="kpis">
+      <div class="kpi"><span>Minhas horas aprovadas</span><b>${horas(d.saldoMinutos)}</b></div>
+      <div class="kpi"><span>Aprovadas neste mês</span><b>${horas(d.mesMinutos)}</b></div>
+      <div class="kpi"><span>Aguardando aprovação</span><b>${horas(d.pendentesMinutos)}</b></div>
+      ${d.aprova ? `<div class="kpi"><span>Para você aprovar</span><b>${aprovar.length}</b></div>` : ''}
+    </div>
+    ${d.aprova && aprovar.length ? `<div class="cartao"><h2>Para aprovar</h2>${linhasBh(aprovar, { pessoa: true, decidir: true })}</div>` : ''}
+    <div class="cartao"><h2>Lançar horas</h2>
+      <form id="form-bh">
+        <div class="grade">
+          <div class="campo"><label>Dia</label><input name="data" type="date" value="${hoje()}" max="${hoje()}" required></div>
+          <div class="campo"><label>Das</label><input name="inicio" type="time" required></div>
+          <div class="campo"><label>Às</label><input name="fim" type="time" required></div>
+          <div class="campo"><label>Total</label><div class="bh-total" id="bh-total">—</div></div>
+        </div>
+        <button class="btn btn-primario">Enviar para aprovação</button>
+      </form></div>
+    ${d.porMes.length ? `<div class="cartao"><h2>Minhas horas por mês (aprovadas)</h2><div class="tabela-caixa"><table><thead><tr><th>Mês</th><th>Horas</th></tr></thead><tbody>
+      ${d.porMes.map((x) => `<tr><td>${x.mes.split('-').reverse().join('/')}</td><td><b>${horas(x.minutos)}</b></td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    <div class="cartao"><h2>Meus lançamentos</h2>${linhasBh(d.meus)}</div>
+    ${d.veEquipe ? `
+      <div class="cartao"><h2>Saldo da equipe (aprovado)</h2>${d.saldos.length ? `<div class="tabela-caixa"><table><thead><tr><th>Pessoa</th><th>Saldo</th></tr></thead><tbody>
+        ${d.saldos.map((x) => `<tr><td>${esc(x.usuario_nome)}</td><td><b>${horas(x.minutos)}</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="apagado">Nada aprovado ainda.</p>'}</div>
+      <div class="cartao"><h2>Todos os lançamentos <button class="btn btn-claro btn-mini" data-bh-conferir>Conferir registros</button></h2>
+        <div id="bh-conferencia"></div>${linhasBh(d.equipe, { pessoa: true, acoes: false })}</div>` : ''}`;
+  const f = $('#form-bh');
+  const total = () => { const m = minutosEntre(f.inicio.value, f.fim.value); $('#bh-total').textContent = m > 0 ? horas(m) : '—'; };
+  f.inicio.addEventListener('input', total);
+  f.fim.addEventListener('input', total);
+  f.addEventListener('submit', tentar(async (e) => {
+    e.preventDefault();
+    const m = minutosEntre(f.inicio.value, f.fim.value);
+    if (m <= 0) throw new Error('O fim tem que ser depois do início.');
+    f.querySelector('button').disabled = true;
+    try {
+      await api('/api/bh', { method: 'POST', corpo: { data: f.data.value, inicio: f.inicio.value, fim: f.fim.value } });
+    } finally { f.querySelector('button').disabled = false; }
+    avisar(`Enviado: ${horas(m)} em ${dataBR(f.data.value)}. Aguardando aprovação.`);
+    telaBh();
+  }));
+  c.onclick = tentar(async (e) => {
+    const b = e.target.closest('[data-bh-aprovar],[data-bh-recusar],[data-bh-cancelar],[data-bh-historico],[data-bh-conferir]');
+    if (!b) return;
+    if (b.dataset.bhAprovar) {
+      await api(`/api/bh/${b.dataset.bhAprovar}/decidir`, { method: 'POST', corpo: { aprovar: true } });
+      avisar('Aprovado.'); return telaBh();
+    }
+    if (b.dataset.bhRecusar) {
+      return modal(`<h2>Recusar lançamento</h2><form><div class="campo"><label>Motivo (a pessoa vai ver)</label><textarea name="resposta" rows="3" maxlength="500" required></textarea></div>
+        <div class="acoes"><button type="button" class="btn btn-claro" data-fechar>Voltar</button><button class="btn btn-primario">Recusar</button></div></form>`, (fundo, fechar) => {
+        $('form', fundo).addEventListener('submit', tentar(async (ev) => {
+          ev.preventDefault();
+          await api(`/api/bh/${b.dataset.bhRecusar}/decidir`, { method: 'POST', corpo: { aprovar: false, resposta: ev.target.resposta.value } });
+          fechar(); avisar('Recusado.'); telaBh();
+        }));
+      });
+    }
+    if (b.dataset.bhCancelar) {
+      return modal(`<h2>Cancelar lançamento?</h2><p>Ele continua no histórico como cancelado. Se precisar, lance de novo com os horários certos.</p>
+        <div class="acoes"><button class="btn btn-claro" data-fechar>Voltar</button><button class="btn btn-primario" data-sim>Cancelar lançamento</button></div>`, (fundo, fechar) => {
+        $('[data-sim]', fundo).addEventListener('click', tentar(async () => {
+          await api(`/api/bh/${b.dataset.bhCancelar}/cancelar`, { method: 'POST' });
+          fechar(); avisar('Cancelado.'); telaBh();
+        }));
+      });
+    }
+    if (b.dataset.bhHistorico) {
+      const r = await api(`/api/bh/${b.dataset.bhHistorico}/registro`);
+      return modal(`<h2>Histórico do lançamento</h2><ul class="bh-historico">${r.registros.map((x) => `<li><b>${esc(x.acao)}</b> · ${esc(x.quem)} · ${dataHora(x.quando)}${x.ip ? ` · IP ${esc(x.ip)}` : ''}<br><small class="apagado">selo ${esc(x.hash)}</small></li>`).join('')}</ul>
+        <div class="acoes"><button class="btn btn-claro" data-fechar>Fechar</button></div>`);
+    }
+    if (b.hasAttribute('data-bh-conferir')) {
+      const r = await api('/api/bh/conferir');
+      $('#bh-conferencia').innerHTML = r.ok
+        ? `<p class="bh-ok">✓ ${r.registros} registro(s) conferidos: nada foi alterado nem apagado.</p>`
+        : `<div class="bh-alerta"><b>Atenção: o registro não bate.</b><ul>${r.problemas.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+    }
+  });
 }
 
 // ---------- Dúvidas sobre convênios ----------

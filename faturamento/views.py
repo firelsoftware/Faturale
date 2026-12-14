@@ -27,8 +27,8 @@ from . import validador_tiss
 from .extrator import extrair_lote, ler_protocolo_xml
 from .seguranca import contar, excedeu, ip_do_cliente, log, senha_temporaria, zerar
 from .management.commands.semear import normalizar
-from .models import (Convenio, DuvidaConvenio, EntregaCalendario, EnvioXml, Feriado, Lote, Mensagem, RegraConvenio,
-                     SolicitacaoTitular, Usuario)
+from .models import (BH_TESTE, Convenio, DuvidaConvenio, EntregaCalendario, EnvioXml, Feriado, LancamentoHora, Lote,
+                     Mensagem, RegistroHora, RegraConvenio, SolicitacaoTitular, Usuario, conferir_registros)
 
 
 # ---------- Utilidades ----------
@@ -2119,3 +2119,166 @@ def pop_gravar(request):
             g.atualizado_por = request.user
             g.save()
     return JsonResponse({'ok': True, 'convenios': n})
+
+
+# ---------- BH+ (banco de horas) ----------
+# A pessoa pede "dia X, das 18:00 às 21:00" (já combinado com a coordenação). Quem aprova: a coordenação (a coordenação
+# não aprova o próprio pedido: esse vai para a diretoria). Em teste (BH_TESTE), quem testa aprova.
+# Nada se edita nem se apaga; cada passo vira um RegistroHora encadeado por hash.
+BH_DIAS_ATRAS = 90
+BH_MAX_MIN = 12 * 60
+
+
+def bh_em_teste():
+    return bool(BH_TESTE)
+
+
+def bh_pode_aprovar(u, lanc=None):
+    if bh_em_teste():
+        return u.username in BH_TESTE
+    if lanc is not None and lanc.usuario_id == u.id:
+        return False
+    if u.perfil == 'coordenadora':
+        return lanc is None or getattr(lanc.usuario, 'perfil', '') != 'coordenadora'
+    if u.perfil == 'diretor':  # aprova os pedidos da coordenação
+        return lanc is None or getattr(lanc.usuario, 'perfil', '') == 'coordenadora'
+    return False
+
+
+def bh_ve_equipe(u):
+    return bh_pode_aprovar(u) or u.perfil in ('coordenadora', 'diretor')
+
+
+def bh_retrato(l):
+    return {'usuario': l.usuario_nome, 'data': l.data.isoformat(), 'inicio': l.inicio.strftime('%H:%M'),
+            'fim': l.fim.strftime('%H:%M'), 'minutos': l.minutos, 'motivo': l.motivo, 'situacao': l.situacao,
+            'resposta': l.resposta}
+
+
+def bh_registrar(request, l, acao):
+    RegistroHora.objects.create(lancamento=l, acao=acao, usuario=request.user, usuario_nome=request.user.nome,
+                                ip=ip_do_cliente(request)[:64], dados=bh_retrato(l))
+
+
+def bh_json(l, u):
+    return {**bh_retrato(l), 'id': l.id, 'usuarioId': l.usuario_id, 'rotulo': l.get_situacao_display(),
+            'criadoEm': iso(l.criado_em), 'decididoPor': l.decidido_por_nome, 'decididoEm': iso(l.decidido_em),
+            'podeAprovar': l.situacao == 'pendente' and bh_pode_aprovar(u, l),
+            'podeCancelar': l.situacao == 'pendente' and l.usuario_id == u.id}
+
+
+def bh_hora(txt):
+    m = re.fullmatch(r'([01]?\d|2[0-3]):([0-5]\d)', str(txt or '').strip())
+    return (int(m[1]), int(m[2])) if m else None
+
+
+@api('bh', ('GET', 'POST'))
+def bh(request):
+    u = request.user
+    if request.method == 'POST':
+        d = request.dados
+        try:
+            dia = date.fromisoformat(str(d.get('data') or ''))
+        except ValueError:
+            return erro('Informe o dia.')
+        hoje = timezone.localdate()
+        if dia > hoje:
+            return erro('Não dá para lançar horas de um dia que ainda não chegou.')
+        if dia < hoje - timedelta(days=BH_DIAS_ATRAS):
+            return erro(f'Só dá para lançar horas dos últimos {BH_DIAS_ATRAS} dias.')
+        a, b = bh_hora(d.get('inicio')), bh_hora(d.get('fim'))
+        if not a or not b:
+            return erro('Informe o horário de início e de fim (ex.: 18:00 e 21:00).')
+        minutos = (b[0] * 60 + b[1]) - (a[0] * 60 + a[1])
+        if minutos <= 0:
+            return erro('O fim tem que ser depois do início. Se passou da meia-noite, lance em dois dias.')
+        if minutos > BH_MAX_MIN:
+            return erro('Mais de 12 horas num lançamento só: confira os horários.')
+        from datetime import time as hora
+        ini, fim = hora(*a), hora(*b)
+        with transaction.atomic():
+            choca = LancamentoHora.objects.select_for_update().filter(
+                usuario=u, data=dia, situacao__in=('pendente', 'aprovado'), inicio__lt=fim, fim__gt=ini).first()
+            if choca:
+                return erro(f'Já tem um lançamento seu nesse dia das {choca.inicio:%H:%M} às {choca.fim:%H:%M}.')
+            l = LancamentoHora.objects.create(usuario=u, usuario_nome=u.nome, data=dia, inicio=ini, fim=fim,
+                                              minutos=minutos)
+            bh_registrar(request, l, 'solicitou')
+        return JsonResponse(bh_json(l, u), status=201)
+
+    meus = LancamentoHora.objects.filter(usuario=u)
+    saldo = meus.filter(situacao='aprovado').aggregate(t=Sum('minutos'))['t'] or 0
+    mes = timezone.localdate().replace(day=1)
+    por_mes = list(meus.filter(situacao='aprovado').annotate(m=TruncMonth('data')).values('m')
+                   .annotate(minutos=Sum('minutos')).order_by('-m')[:12])
+    resp = {'meus': [bh_json(l, u) for l in meus[:300]], 'saldoMinutos': saldo,
+            'mesMinutos': meus.filter(situacao='aprovado', data__gte=mes).aggregate(t=Sum('minutos'))['t'] or 0,
+            'porMes': [{'mes': x['m'].strftime('%Y-%m'), 'minutos': x['minutos']} for x in por_mes],
+            'pendentesMinutos': meus.filter(situacao='pendente').aggregate(t=Sum('minutos'))['t'] or 0,
+            'emTeste': bh_em_teste(), 'aprova': bh_pode_aprovar(u), 'veEquipe': bh_ve_equipe(u),
+            'diasAtras': BH_DIAS_ATRAS}
+    if bh_ve_equipe(u):
+        todos = LancamentoHora.objects.select_related('usuario')
+        resp['paraAprovar'] = [bh_json(l, u) for l in todos.filter(situacao='pendente') if bh_pode_aprovar(u, l)]
+        resp['equipe'] = [bh_json(l, u) for l in todos[:500]]
+        resp['saldos'] = list(todos.filter(situacao='aprovado').values('usuario_nome')
+                              .annotate(minutos=Sum('minutos')).order_by('usuario_nome'))
+    return JsonResponse(resp)
+
+
+@api('bh', ('POST',))
+def bh_decidir(request, id):
+    u, d = request.user, request.dados
+    aprovar = d.get('aprovar')
+    if aprovar not in (True, False):
+        return erro('Diga se aprova ou recusa.')
+    resposta = str(d.get('resposta') or '').strip()[:500]
+    if not aprovar and len(resposta) < 3:
+        return erro('Ao recusar, diga o motivo.')
+    with transaction.atomic():
+        l = LancamentoHora.objects.select_for_update().select_related('usuario').filter(id=id).first()
+        if not l:
+            return erro('Lançamento não encontrado.', 404)
+        if not bh_pode_aprovar(u, l):
+            return erro('Você não pode decidir este lançamento.', 403)
+        if l.situacao != 'pendente':
+            return erro(f'Este lançamento já está {l.get_situacao_display().lower()}.')
+        l.situacao = 'aprovado' if aprovar else 'recusado'
+        l.resposta, l.decidido_por, l.decidido_por_nome, l.decidido_em = resposta, u, u.nome, timezone.now()
+        l.save(update_fields=['situacao', 'resposta', 'decidido_por', 'decidido_por_nome', 'decidido_em'])
+        bh_registrar(request, l, 'aprovou' if aprovar else 'recusou')
+    return JsonResponse(bh_json(l, u))
+
+
+@api('bh', ('POST',))
+def bh_cancelar(request, id):
+    u = request.user
+    with transaction.atomic():
+        l = LancamentoHora.objects.select_for_update().filter(id=id, usuario=u).first()
+        if not l:
+            return erro('Lançamento não encontrado.', 404)
+        if l.situacao != 'pendente':
+            return erro('Só dá para cancelar enquanto aguarda aprovação.')
+        l.situacao = 'cancelado'
+        l.save(update_fields=['situacao'])
+        bh_registrar(request, l, 'cancelou')
+    return JsonResponse(bh_json(l, u))
+
+
+@api('bh')
+def bh_registro(request, id):
+    u = request.user
+    l = LancamentoHora.objects.filter(id=id).first()
+    if not l or (l.usuario_id != u.id and not bh_ve_equipe(u)):
+        return erro('Lançamento não encontrado.', 404)
+    return JsonResponse({'registros': [{'acao': r.get_acao_display(), 'quem': r.usuario_nome, 'quando': iso(r.quando),
+                                        'ip': r.ip if bh_ve_equipe(u) else '', 'hash': r.hash[:12]}
+                                       for r in l.registros.all()]})
+
+
+@api('bh')
+def bh_conferir(request):
+    if not bh_ve_equipe(request.user):
+        return erro('Sem acesso.', 403)
+    n, problemas = conferir_registros()
+    return JsonResponse({'registros': n, 'ok': not problemas, 'problemas': problemas[:50]})

@@ -1,5 +1,14 @@
 from django.contrib.auth.models import AbstractUser
+import hashlib
+import json
+
 from django.db import models
+from django.utils import timezone
+
+
+# BH+ (banco de horas) em teste: só estes logins veem a aba e, no teste, podem aprovar.
+# Quando o dono validar, deixe vazio: todos veem a aba e quem aprova é a coordenação.
+BH_TESTE = ('fabricio.alves',)
 
 
 class Usuario(AbstractUser):
@@ -64,6 +73,8 @@ class Usuario(AbstractUser):
                 abas.remove('faturamento')
             if not self.faz_xml:
                 abas.remove('xml')
+        if not BH_TESTE or self.username in BH_TESTE:  # BH+: em teste, só quem está na lista
+            abas.append('bh')
         return abas
 
     def pode(self, aba):
@@ -359,3 +370,113 @@ class PopGeral(models.Model):
 
     class Meta:
         verbose_name = 'POP geral'
+
+
+class LancamentoHora(models.Model):
+    """BH+: pedido de lançamento de horas (ex.: 14/12, das 18:00 às 21:00), já combinado com a coordenação.
+    Depois de enviado não se edita nem se apaga: só muda a situação (aprovado, recusado,
+    cancelado pela própria pessoa enquanto pendente). Cada passo fica em RegistroHora."""
+    class Situacao(models.TextChoices):
+        PENDENTE = 'pendente', 'Aguardando aprovação'
+        APROVADO = 'aprovado', 'Aprovado'
+        RECUSADO = 'recusado', 'Recusado'
+        CANCELADO = 'cancelado', 'Cancelado'
+
+    usuario = models.ForeignKey(Usuario, models.SET_NULL, null=True, related_name='lancamentos_hora')
+    usuario_nome = models.CharField(max_length=150)  # fica mesmo se a conta for excluída
+    data = models.DateField()
+    inicio = models.TimeField('das')
+    fim = models.TimeField('às')
+    minutos = models.PositiveIntegerField()
+    motivo = models.TextField(max_length=500, blank=True)  # não é pedido: a coordenação já combinou antes
+    situacao = models.CharField(max_length=10, choices=Situacao.choices, default=Situacao.PENDENTE)
+    criado_em = models.DateTimeField(default=timezone.now)
+    decidido_por = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')
+    decidido_por_nome = models.CharField(max_length=150, blank=True)
+    decidido_em = models.DateTimeField(null=True, blank=True)
+    resposta = models.TextField(max_length=500, blank=True)
+
+    MUDAVEIS = {'situacao', 'decidido_por', 'decidido_por_nome', 'decidido_em', 'resposta'}
+
+    class Meta:
+        ordering = ['-data', '-inicio', '-id']
+        verbose_name = 'lançamento de horas (BH+)'
+        verbose_name_plural = 'lançamentos de horas (BH+)'
+
+    def save(self, *args, **kwargs):
+        campos = kwargs.get('update_fields')
+        if self.pk and (not campos or not set(campos) <= self.MUDAVEIS):
+            raise ValueError('Lançamento de horas não se edita: só muda a situação.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError('Lançamento de horas não se apaga.')
+
+    def __str__(self):
+        return f'{self.usuario_nome} {self.data} {self.inicio:%H:%M}-{self.fim:%H:%M}'
+
+
+class RegistroHora(models.Model):
+    """Histórico do BH+, só de acréscimo. Cada linha guarda o hash da anterior:
+    se alguém mexer no banco por fora, a conferência (conferir_registros) acusa."""
+    class Acao(models.TextChoices):
+        SOLICITOU = 'solicitou', 'Solicitou'
+        APROVOU = 'aprovou', 'Aprovou'
+        RECUSOU = 'recusou', 'Recusou'
+        CANCELOU = 'cancelou', 'Cancelou'
+
+    lancamento = models.ForeignKey(LancamentoHora, models.PROTECT, related_name='registros')
+    acao = models.CharField(max_length=10, choices=Acao.choices)
+    usuario = models.ForeignKey(Usuario, models.SET_NULL, null=True, related_name='+')
+    usuario_nome = models.CharField(max_length=150)
+    quando = models.DateTimeField(default=timezone.now)
+    ip = models.CharField(max_length=64, blank=True)
+    dados = models.JSONField(default=dict)  # retrato do lançamento naquele momento
+    hash_anterior = models.CharField(max_length=64, blank=True)
+    hash = models.CharField(max_length=64)
+
+    class Meta:
+        ordering = ['id']
+        verbose_name = 'registro do BH+'
+        verbose_name_plural = 'registros do BH+'
+
+    def calcular_hash(self):
+        corpo = json.dumps({
+            'lancamento': self.lancamento_id, 'acao': self.acao, 'usuario': self.usuario_nome,
+            'quando': self.quando.isoformat(), 'ip': self.ip, 'dados': self.dados, 'anterior': self.hash_anterior,
+        }, sort_keys=True, ensure_ascii=False, default=str)
+        return hashlib.sha256(corpo.encode('utf-8')).hexdigest()
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValueError('Registro do BH+ não se altera.')
+        self.quando = self.quando.replace(microsecond=0)
+        ultimo = RegistroHora.objects.select_for_update().order_by('-id').first()
+        self.hash_anterior = ultimo.hash if ultimo else ''
+        self.hash = self.calcular_hash()
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError('Registro do BH+ não se apaga.')
+
+
+def conferir_registros():
+    """Refaz a corrente de hashes. Devolve (quantos, problemas)."""
+    problemas, anterior, n = [], '', 0
+    for r in RegistroHora.objects.order_by('id').iterator():
+        n += 1
+        if r.hash_anterior != anterior:
+            problemas.append(f'Registro {r.id}: falta um registro antes dele (ou foi apagado).')
+        elif r.calcular_hash() != r.hash:
+            problemas.append(f'Registro {r.id}: o conteúdo foi alterado depois de gravado.')
+        anterior = r.hash
+    vistos = set(RegistroHora.objects.values_list('lancamento_id', flat=True))
+    for l in LancamentoHora.objects.exclude(id__in=vistos).values_list('id', flat=True):
+        problemas.append(f'Lançamento {l}: sem registro (foi criado por fora do sistema).')
+    for l in LancamentoHora.objects.all():
+        ultimo = l.registros.order_by('-id').first()
+        if ultimo and (ultimo.dados.get('situacao') != l.situacao or ultimo.dados.get('inicio') != l.inicio.strftime('%H:%M')
+                       or ultimo.dados.get('fim') != l.fim.strftime('%H:%M') or ultimo.dados.get('data') != l.data.isoformat()
+                       or ultimo.dados.get('minutos') != l.minutos):
+            problemas.append(f'Lançamento {l.id}: diferente do que está no registro (alterado por fora).')
+    return n, problemas
