@@ -1623,7 +1623,7 @@ function adicionarNoDia(dia, feriados) {
 // "Todos os convênios": a lista completa com as particularidades de cada um (pacote, autorização,
 // nº da guia, senha e observações). Supervisão e coordenação editam; os demais consultam.
 // "Meus convênios": o que a pessoa fatura e o que passa de XML.
-const estadoConv = { sub: 'todos', busca: '', pessoa: '', tag: '' };
+const estadoConv = { sub: 'todos', busca: '', pessoa: '', tag: '', pop: [], popBusca: '' };
 const TAGS = [
   ['pacote', 'Pacote', 'Sem pacote'],
   ['precisa_autorizacao', 'Precisa de autorização', 'Sem autorização'],
@@ -1651,6 +1651,7 @@ function telaConvenios() {
   const ninguem = '<span class="apagado">—</span>';
 
   let corpo;
+  if (s.sub === 'pop' && !eu.publico) { telaPop(); return; }
   if (s.sub === 'todos') {
     const termo = s.busca.trim().toLowerCase();
     const lista = estado.convenios.filter((c) => c.ativo
@@ -1674,7 +1675,8 @@ function telaConvenios() {
           <header><b>${esc(c.nome)}</b><span class="acoes">
             <button class="btn btn-claro btn-mini" data-duvida title="Perguntar ou ver as dúvidas sobre este convênio">💬 Dúvida${c.duvidas_abertas ? ` <span class="chat-conta">${c.duvidas_abertas}</span>` : c.duvidas_total ? ` <small class="apagado">(${c.duvidas_total})</small>` : ''}</button>
             ${podeEditar ? '<button class="btn btn-claro btn-mini" data-part>Editar</button>' : ''}</span></header>
-          <div class="tags">${etiquetas(c)}</div>
+          <div class="tags">${etiquetas(c)}${popTags(c)}</div>
+          ${c.pop ? '<button class="link-faq" data-ver-pop>Ver o POP da remessa</button>' : ''}
           ${c.particularidades ? `<p class="conv-obs">${esc(c.particularidades).replace(/\n/g, '<br>')}</p>` : ''}
           ${(c.faq || []).length ? `<div class="faq">${c.faq.slice(-3).map((f) => `<div class="faq-item"><p class="faq-p">${esc(f.pergunta)}</p><p class="faq-r">${esc(f.resposta).replace(/\n/g, '<br>')}</p></div>`).join('')}
             ${c.faq.length > 3 ? `<button class="link-faq" data-duvida>Ver as ${c.faq.length} perguntas e respostas</button>` : ''}</div>` : ''}
@@ -1696,7 +1698,7 @@ function telaConvenios() {
   $('#conteudo').innerHTML = `
     <div class="topo"><div><h1>Convênios</h1><p>As particularidades de cada convênio: pacote, autorização, nº da guia, senha e observações.</p></div></div>
     ${podeEditar && s.sub === 'todos' ? '<div id="duv-abertas"></div>' : ''}
-    <div class="subabas ${eu.publico ? 'oculto' : ''}">${[['todos', 'Todos os convênios'], ['meus', 'Meus convênios']].map(([k, v]) => `<button data-sub="${k}" class="${s.sub === k ? 'ativa' : ''}">${v}</button>`).join('')}</div>
+    <div class="subabas ${eu.publico ? 'oculto' : ''}">${[['todos', 'Todos os convênios'], ['meus', 'Meus convênios'], ['pop', 'POP da remessa']].map(([k, v]) => `<button data-sub="${k}" class="${s.sub === k ? 'ativa' : ''}">${v}</button>`).join('')}</div>
     ${corpo}`;
   $('.subabas').addEventListener('click', (e) => { const b2 = e.target.closest('[data-sub]'); if (b2) { s.sub = b2.dataset.sub; telaConvenios(); } });
   $('#cv-busca')?.addEventListener('input', (e) => { s.busca = e.target.value; const pos = e.target.selectionStart; telaConvenios(); const i = $('#cv-busca'); i.focus(); i.setSelectionRange(pos, pos); });
@@ -1708,8 +1710,150 @@ function telaConvenios() {
     const conv = estado.convenios.find((c) => c.id === Number(card.dataset.id));
     if (e.target.closest('[data-part]')) editarParticularidades(conv);
     if (e.target.closest('[data-duvida]')) abrirDuvidas(conv);
+    if (e.target.closest('[data-ver-pop]')) verPop(conv);
   });
   if (podeEditar && s.sub === 'todos') carregarDuvidasAbertas();
+}
+
+// ---------- POP da remessa (aba Convênios) ----------
+// Texto do POP por convênio + etiquetas (portal, motoboy, escaneado, NF...). Senhas não entram no Faturale.
+let popInfo = null;      // {texto, arquivo, atualizadoEm, atualizadoPor, etiquetas}
+let popPrevia = null;    // importação em andamento
+const ROT_POP = () => Object.fromEntries((popInfo?.etiquetas || []).map(([k, v]) => [k, v]));
+const popTags = (c) => (c.pop_etiquetas || []).map((k) => `<span class="tag pop">${esc(ROT_POP()[k] || k)}</span>`).join('');
+const textoPop = (t) => esc(t || '').replace(/\[acesso fora do Faturale\]/g, '<span class="pop-oculto">acesso no Tasy / grupo de senhas</span>').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>').replace(/\n/g, '<br>');
+
+const carregarPopInfo = async () => { if (!popInfo) popInfo = await api('/api/pop'); return popInfo; };
+
+function verPop(c) {
+  carregarPopInfo().then(() => modal(`<h2>POP da remessa · ${esc(c.nome)}</h2>
+    <div class="tags" style="margin-bottom:10px">${popTags(c)}</div>
+    <div class="pop-texto">${textoPop(c.pop)}</div>
+    <div class="rodape"><button class="btn btn-claro" data-fechar>Fechar</button></div>`)).catch((e) => avisar(e.message, true));
+}
+
+function editarPop(c) {
+  const rot = popInfo.etiquetas;
+  modal(`<h2>POP da remessa · ${esc(c.nome)}</h2><form class="form-pop">
+    <div class="pop-marcar">${rot.map(([k, v]) => `<label><input type="checkbox" name="e" value="${k}" ${(c.pop_etiquetas || []).includes(k) ? 'checked' : ''}> ${esc(v)}</label>`).join('')}</div>
+    <div class="campo"><label>Como finalizar e enviar</label><textarea name="pop" rows="12" maxlength="20000">${esc(c.pop || '')}</textarea>
+      <small class="apagado">Não escreva senhas aqui: elas são tiradas ao salvar e ficam no Tasy / grupo de senhas.</small></div>
+    <div class="rodape"><button type="button" class="btn btn-claro" data-fechar>Cancelar</button><button class="btn btn-primario">Salvar</button></div></form>`,
+  (el, fechar) => {
+    $('form', el).addEventListener('submit', tentar(async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      await api(`/api/convenios/${c.id}`, { method: 'PUT', corpo: { particularidades: { pop: f.pop.value, pop_etiquetas: $$('input[name=e]:checked', f).map((i) => i.value) } } });
+      fechar(); avisar('POP salvo.'); await carregarListas(); telaConvenios();
+    }));
+  });
+}
+
+function telaPop() {
+  const eu = estado.usuario;
+  const s = estadoConv;
+  const podeEditar = eu.abas.includes('gestao');
+  if (!popInfo) { carregarPopInfo().then(telaPop).catch((e) => avisar(e.message, true)); $('#conteudo').innerHTML = '<div class="vazio">Carregando…</div>'; return; }
+  const rot = popInfo.etiquetas;
+  const termo = s.popBusca.trim().toLowerCase();
+  const ativos = estado.convenios.filter((c) => c.ativo);
+  const passa = (c) => s.pop.every((k) => (k === 'diario' ? ehDiario(c) : k === 'hoje' ? vaiHoje(c) : k === 'sem_pop' ? !c.pop : (c.pop_etiquetas || []).includes(k)));
+  const lista = ativos.filter((c) => passa(c) && (!termo || c.nome.toLowerCase().includes(termo) || (c.pop || '').toLowerCase().includes(termo)));
+  const conta = (k) => ativos.filter((c) => (k === 'diario' ? ehDiario(c) : k === 'hoje' ? vaiHoje(c) : k === 'sem_pop' ? !c.pop : (c.pop_etiquetas || []).includes(k))).length;
+  const chip = (k, v) => `<button class="pop-filtro ${s.pop.includes(k) ? 'ativo' : ''}" data-pop-filtro="${k}">${esc(v)} <small>${conta(k)}</small></button>`;
+  const quando = popInfo.atualizadoEm ? `${dataBR(popInfo.atualizadoEm.slice(0, 10))}${popInfo.atualizadoPor ? ` por ${esc(popInfo.atualizadoPor)}` : ''}${popInfo.arquivo ? ` · ${esc(popInfo.arquivo)}` : ''}` : 'ainda não importado';
+  $('#conteudo').innerHTML = `<div id="tela-pop">
+    <div class="topo"><div><h1>Convênios</h1><p>POP da remessa: como finalizar e enviar cada convênio.</p></div></div>
+    <div class="subabas">${[['todos', 'Todos os convênios'], ['meus', 'Meus convênios'], ['pop', 'POP da remessa']].map(([k, v]) => `<button data-sub="${k}" class="${s.sub === k ? 'ativa' : ''}">${v}</button>`).join('')}</div>
+    ${popPrevia ? previaPop() : ''}
+    <div class="cartao">
+      <div class="pop-cab"><div><b>POP</b> <small class="apagado">${quando}</small></div>
+        ${podeEditar ? `<label class="btn btn-claro btn-mini">Importar POP (.odt)<input type="file" accept=".odt" id="pop-arquivo" hidden></label>` : ''}</div>
+      ${popInfo.texto ? `<details class="pop-geral"><summary>Regras gerais do POP</summary><div class="pop-texto">${textoPop(popInfo.texto)}</div></details>` : ''}
+      <div class="campo" style="margin:10px 0"><input id="pop-busca" value="${esc(s.popBusca)}" placeholder="Buscar convênio ou texto do POP (ex.: Benner, certidão, quinta)"></div>
+      <div class="pop-filtros">${chip('hoje', 'Vai hoje')}${chip('diario', 'Diários')}${rot.map(([k, v]) => chip(k, v)).join('')}${chip('sem_pop', 'Sem POP')}
+        ${s.pop.length ? '<button class="link-faq" data-pop-limpar>limpar filtros</button>' : ''}</div>
+      <p class="apagado" style="font-size:12px;margin:8px 0 12px">${lista.length} convênio(s)${s.pop.length > 1 ? ' com todas as etiquetas escolhidas' : ''}</p>
+      <div class="conv-grade">${lista.map((c) => `<article class="conv-card" data-id="${c.id}">
+          <header><b>${esc(c.nome)}</b><span class="acoes">${podeEditar ? '<button class="btn btn-claro btn-mini" data-editar-pop>Editar POP</button>' : ''}</span></header>
+          <div class="tags">${popTags(c) || '<span class="tag vazio">Sem POP</span>'}${ehDiario(c) ? '<span class="tag prazo">Diário</span>' : ''}</div>
+          ${c.pop ? `<div class="pop-texto curto">${textoPop(c.pop)}</div><button class="link-faq" data-ver-pop>Ver tudo</button>` : ''}
+          <footer><span>Portal: ${c.prazo_texto ? esc(c.prazo_texto) : '—'}${vaiHoje(c) ? ' <span class="selo conferido">aberto hoje</span>' : ''}</span></footer>
+        </article>`).join('') || '<div class="vazio">Nenhum convênio nesse filtro.</div>'}</div>
+    </div></div>`;
+  $('.subabas').addEventListener('click', (e) => { const b = e.target.closest('[data-sub]'); if (b) { s.sub = b.dataset.sub; telaConvenios(); } });
+  $('#pop-busca').addEventListener('input', (e) => { s.popBusca = e.target.value; const pos = e.target.selectionStart; telaPop(); const i = $('#pop-busca'); i.focus(); i.setSelectionRange(pos, pos); });
+  $('#pop-arquivo')?.addEventListener('change', tentar(async (e) => {
+    const arq = e.target.files[0];
+    if (!arq) return;
+    const fd = new FormData(); fd.append('arquivo', arq, arq.name);
+    popPrevia = await api('/api/pop/ler', { method: 'POST', body: fd });
+    popPrevia.secoes.forEach((x) => { x.ids = [...x.convenios]; x.usar = true; });
+    telaPop();
+  }));
+  $('#tela-pop').addEventListener('click', cliquePop);
+  $('#tela-pop').addEventListener('change', mudancaPop);
+}
+
+function previaPop() {
+  const p = popPrevia;
+  const nomes = Object.fromEntries(estado.convenios.map((c) => [c.id, c.nome]));
+  const rot = Object.fromEntries(p.etiquetas);
+  const usados = new Set(p.secoes.filter((x) => x.usar).flatMap((x) => x.ids));
+  const semPop = estado.convenios.filter((c) => c.ativo && !usados.has(c.id));
+  const opcoes = estado.convenios.filter((c) => c.ativo).map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('');
+  return `<div class="cartao pop-previa"><h2>Conferir antes de gravar <small class="apagado">${esc(p.arquivo)} · ${p.secoes.length} seções</small></h2>
+    <p class="apagado" style="margin-top:-6px">Senhas e logins já foram tirados. Confira de qual convênio do Faturale é cada seção do POP. O que não for marcado não muda.</p>
+    <div class="tabela-caixa"><table><thead><tr><th></th><th>No POP</th><th>Convênio no Faturale</th><th>Etiquetas</th></tr></thead><tbody>
+    ${p.secoes.map((x, i) => `<tr class="${x.usar ? '' : 'apagado'}" data-i="${i}">
+      <td><input type="checkbox" data-pop-usar ${x.usar ? 'checked' : ''}></td>
+      <td><b>${esc(x.titulo)}</b><br><small class="apagado">${esc(x.tipo)}</small> <button class="link-faq" data-pop-texto>ver texto</button>
+        ${x.aberto ? `<div class="pop-texto">${textoPop(x.texto)}</div>` : ''}</td>
+      <td>${x.ids.map((id) => `<span class="pop-conv">${esc(nomes[id] || id)} <button data-pop-tirar="${id}" title="Tirar">×</button></span>`).join('')}
+        <select data-pop-add><option value="">${x.ids.length ? '+ outro convênio' : 'escolha o convênio…'}</option>${opcoes}</select></td>
+      <td><div class="tags">${x.etiquetas.map((k) => `<span class="tag pop">${esc(rot[k] || k)}</span>`).join('')}</div></td></tr>`).join('')}
+    </tbody></table></div>
+    ${semPop.length ? `<p class="apagado" style="font-size:12px">Convênios ativos sem seção neste POP (ficam como estão): ${semPop.map((c) => esc(c.nome)).join(', ')}</p>` : ''}
+    <div class="rodape"><button class="btn btn-claro" data-pop-cancelar>Cancelar</button><button class="btn btn-primario" data-pop-gravar>Gravar POP em ${usados.size} convênio(s)</button></div></div>`;
+}
+
+const cliquePop = tentar(async (e) => {
+  const s = estadoConv;
+  const b = e.target.closest('button');
+  if (!b) return;
+  const card = b.closest('.conv-card');
+  const conv = card && estado.convenios.find((c) => c.id === Number(card.dataset.id));
+  const linha = b.closest('tr[data-i]');
+  const sec = linha && popPrevia?.secoes[+linha.dataset.i];
+  if (b.dataset.popFiltro) { const k = b.dataset.popFiltro; s.pop = s.pop.includes(k) ? s.pop.filter((x) => x !== k) : [...s.pop, k]; telaPop(); }
+  else if (b.hasAttribute('data-pop-limpar')) { s.pop = []; telaPop(); }
+  else if (b.hasAttribute('data-ver-pop') && conv) verPop(conv);
+  else if (b.hasAttribute('data-editar-pop') && conv) editarPop(conv);
+  else if (b.hasAttribute('data-pop-texto') && sec) { sec.aberto = !sec.aberto; telaPop(); }
+  else if (b.dataset.popTirar && sec) { sec.ids = sec.ids.filter((id) => id !== Number(b.dataset.popTirar)); telaPop(); }
+  else if (b.hasAttribute('data-pop-cancelar')) { popPrevia = null; telaPop(); }
+  else if (b.hasAttribute('data-pop-gravar')) {
+    const porConv = new Map();
+    popPrevia.secoes.filter((x) => x.usar).forEach((x) => x.ids.forEach((id) => {
+      const a = porConv.get(id) || { id, pop: [], etiquetas: new Set() };
+      a.pop.push(x.texto); x.etiquetas.forEach((k) => a.etiquetas.add(k)); porConv.set(id, a);
+    }));
+    if (!porConv.size) return avisar('Nenhum convênio marcado.', true);
+    if (!confirm(`Gravar o POP em ${porConv.size} convênio(s)? O POP anterior desses convênios é substituído.`)) return;
+    const r = await api('/api/pop/gravar', { method: 'POST', corpo: { geral: popPrevia.geral, arquivo: popPrevia.arquivo,
+      convenios: [...porConv.values()].map((a) => ({ id: a.id, pop: a.pop.join('\n\n'), etiquetas: [...a.etiquetas] })) } });
+    popPrevia = null; popInfo = null;
+    await carregarListas(); avisar(`POP gravado em ${r.convenios} convênio(s).`); telaPop();
+  }
+});
+
+function mudancaPop(e) {
+  const linha = e.target.closest('tr[data-i]');
+  const sec = linha && popPrevia?.secoes[+linha.dataset.i];
+  if (!sec) return;
+  if (e.target.matches('[data-pop-usar]')) sec.usar = e.target.checked;
+  if (e.target.matches('[data-pop-add]') && e.target.value) { const id = Number(e.target.value); if (!sec.ids.includes(id)) sec.ids.push(id); }
+  telaPop();
 }
 
 // ---------- Dúvidas sobre convênios ----------

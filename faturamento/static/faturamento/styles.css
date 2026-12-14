@@ -855,3 +855,23 @@ p.pt-pendente { display: block; padding: 8px 10px; font-size: 13.5px; }
 .val-totais { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--texto-2); margin-right: auto; }
 .val-totais b { color: var(--texto); }
 @media (max-width: 900px) { .val-checks { grid-template-columns: 1fr; } }
+
+/* POP da remessa */
+.tag.pop { background: #e8f0ff; color: var(--navy-700); font-weight: 600; }
+.pop-cab { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pop-filtros { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pop-filtro { border: 1px solid var(--borda); background: #fff; border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 12.5px; cursor: pointer; color: var(--texto); }
+.pop-filtro small { color: var(--texto-2); margin-left: 2px; }
+.pop-filtro.ativo { background: var(--azul); border-color: var(--azul); color: #fff; }
+.pop-filtro.ativo small { color: #dfe9ff; }
+.pop-texto { font-size: 13px; line-height: 1.5; background: #f7f9fc; border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere; max-height: 60vh; overflow: auto; }
+.pop-texto.curto { max-height: 7.5em; overflow: hidden; position: relative; }
+.pop-oculto { font-size: 11px; background: #eef1f6; color: var(--texto-2); border-radius: 6px; padding: 1px 6px; }
+.pop-geral { margin-top: 10px; }
+.pop-geral summary { cursor: pointer; font-weight: 600; }
+.pop-marcar { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 12px; font-size: 13px; }
+.pop-previa table td { vertical-align: top; }
+.pop-previa tr.apagado td { opacity: .5; }
+.pop-conv { display: inline-flex; align-items: center; gap: 2px; background: var(--azul-suave); border-radius: 999px; padding: 2px 4px 2px 9px; margin: 0 4px 4px 0; font-size: 12.5px; }
+.pop-conv button { border: 0; background: none; cursor: pointer; color: var(--texto-2); font-size: 14px; }
+.pop-previa select { max-width: 220px; font-size: 12.5px; padding: 4px 6px; }

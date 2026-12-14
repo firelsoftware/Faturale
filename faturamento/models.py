@@ -109,6 +109,9 @@ class Convenio(models.Model):
     # Prazo da operadora em dias (tabela "Operadora / Prazo"); "S-venc" = sem vencimento
     prazo_operadora = models.PositiveSmallIntegerField('prazo da operadora (dias)', null=True, blank=True)
     sem_vencimento = models.BooleanField('sem vencimento', default=False)
+    # POP da remessa (como finalizar e enviar). Sem senhas: elas ficam fora do Faturale.
+    pop = models.TextField('POP da remessa', blank=True)
+    pop_etiquetas = models.JSONField('etiquetas do POP', default=list, blank=True)  # ver faturamento/pop.py ETIQUETAS
 
     class Meta:
         ordering = ['nome']
@@ -345,3 +348,14 @@ class SolicitacaoTitular(models.Model):
 
     def __str__(self):
         return f'{self.get_tipo_display()} #{self.id}'
+
+
+class PopGeral(models.Model):
+    """Regras gerais do POP da remessa (o começo do documento). Um registro só."""
+    texto = models.TextField(blank=True)
+    arquivo = models.CharField(max_length=200, blank=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+    atualizado_por = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')
+
+    class Meta:
+        verbose_name = 'POP geral'

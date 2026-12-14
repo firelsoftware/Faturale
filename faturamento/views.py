@@ -504,6 +504,7 @@ def convenio_json(c, feriados=None):
         'pacote': c.pacote, 'precisa_autorizacao': c.precisa_autorizacao, 'precisa_guia': c.precisa_guia,
         'precisa_senha': c.precisa_senha, 'particularidades': c.particularidades,
         'prazo_operadora': c.prazo_operadora, 'sem_vencimento': c.sem_vencimento,
+        'pop': c.pop, 'pop_etiquetas': c.pop_etiquetas or [],
         'faq': [{'pergunta': d.texto, 'resposta': d.resposta} for d in sorted(
             (d for d in (c.duvidas.all() if hasattr(c, '_prefetched_objects_cache') and 'duvidas' in c._prefetched_objects_cache
                          else c.duvidas.exclude(resposta='')) if d.resposta), key=lambda d: d.id)],
@@ -561,6 +562,12 @@ def aplicar_convenio(c, d):
                 setattr(c, campo, sim_nao(p[campo]))
         if 'texto' in p:
             c.particularidades = str(p['texto'] or '').strip()[:4000]
+        if 'pop' in p:
+            from .pop import limpar_texto
+            c.pop = limpar_texto(str(p['pop'] or ''))[:20000]
+        if 'pop_etiquetas' in p:
+            from .pop import CHAVES
+            c.pop_etiquetas = sorted({str(k) for k in (p['pop_etiquetas'] or []) if str(k) in CHAVES})
         if 'sem_vencimento' in p:
             c.sem_vencimento = bool(p['sem_vencimento'])
         if 'prazo_operadora' in p:
@@ -1646,6 +1653,8 @@ def sem_pessoas(d):
     for k in ('faturista', 'faturista_id', 'xml_id', 'responsavel_xml', 'concluido_por'):
         if k in d:
             d[k] = None
+    if 'pop' in d:  # POP é procedimento interno da remessa
+        d['pop'] = ''
     return d
 
 
@@ -2042,3 +2051,62 @@ def usuario_anonimizar(request, pk):
     anonimizar_usuario(alvo)
     log.info('conta anonimizada usuario_id=%s por_id=%s', alvo.id, request.user.id)
     return JsonResponse({'ok': True})
+
+
+# ---------- POP da remessa ----------
+@api(None, ('GET',))
+def pop_geral(request):
+    from .models import PopGeral
+    from .pop import ETIQUETAS
+    g = PopGeral.objects.select_related('atualizado_por').first()
+    return JsonResponse({'texto': g.texto if g else '', 'arquivo': g.arquivo if g else '',
+                         'atualizadoEm': g.atualizado_em.isoformat() if g else None,
+                         'atualizadoPor': g.atualizado_por.nome if g and g.atualizado_por else None,
+                         'etiquetas': ETIQUETAS})
+
+
+@api('gestao', ('POST',))
+def pop_ler(request):
+    """Lê o .odt do POP e devolve as seções já casadas com os convênios (nada é gravado)."""
+    from .pop import ETIQUETAS, ler_pop
+    arquivo = request.FILES.get('arquivo')
+    if not arquivo:
+        return erro('Anexe o POP (.odt).')
+    try:
+        geral, secoes = ler_pop(arquivo.read(), list(Convenio.objects.filter(ativo=True).values_list('id', 'nome')))
+    except ValueError as e:
+        return erro(str(e))
+    except Exception:
+        return erro('Não consegui ler esse documento. Salve como .odt no LibreOffice e tente de novo.')
+    return JsonResponse({'geral': geral, 'secoes': secoes, 'etiquetas': ETIQUETAS, 'arquivo': arquivo.name[:200]})
+
+
+@api('gestao', ('POST',))
+def pop_gravar(request):
+    """Grava o POP: regras gerais e, para cada convênio enviado, o texto e as etiquetas."""
+    from django.db import transaction
+    from .models import PopGeral
+    from .pop import CHAVES, limpar_texto
+    d = request.dados
+    itens = d.get('convenios') or []
+    if not isinstance(itens, list) or len(itens) > 2000:
+        return erro('Lista inválida.')
+    ids = {int(i['id']) for i in itens if isinstance(i, dict) and str(i.get('id', '')).isdigit()}
+    convs = {c.id: c for c in Convenio.objects.filter(id__in=ids)}
+    with transaction.atomic():
+        n = 0
+        for i in itens:
+            c = convs.get(int(i['id'])) if isinstance(i, dict) and str(i.get('id', '')).isdigit() else None
+            if not c:
+                continue
+            c.pop = limpar_texto(str(i.get('pop') or ''))[:20000]
+            c.pop_etiquetas = sorted({str(k) for k in (i.get('etiquetas') or []) if str(k) in CHAVES})
+            c.save(update_fields=['pop', 'pop_etiquetas'])
+            n += 1
+        if 'geral' in d:
+            g = PopGeral.objects.first() or PopGeral()
+            g.texto = limpar_texto(str(d.get('geral') or ''))[:30000]
+            g.arquivo = str(d.get('arquivo') or '')[:200]
+            g.atualizado_por = request.user
+            g.save()
+    return JsonResponse({'ok': True, 'convenios': n})
