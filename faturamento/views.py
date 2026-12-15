@@ -27,8 +27,9 @@ from . import validador_tiss
 from .extrator import extrair_lote, ler_protocolo_xml
 from .seguranca import contar, excedeu, ip_do_cliente, log, senha_temporaria, zerar
 from .management.commands.semear import normalizar
-from .models import (BH_TESTE, Convenio, DuvidaConvenio, EntregaCalendario, EnvioXml, Feriado, LancamentoHora, Lote,
-                     Mensagem, RegistroHora, RegraConvenio, SolicitacaoTitular, Usuario, conferir_registros)
+from .models import (BH_TESTE, Convenio, DuvidaConvenio, EntregaCalendario, EnvioXml, Feriado, ImportacaoPacotes,
+                     LancamentoHora, Lote, Mensagem, PacoteCirurgia, RegistroHora, RegraConvenio, SolicitacaoTitular,
+                     Usuario, conferir_registros)
 
 
 # ---------- Utilidades ----------
@@ -1888,6 +1889,109 @@ def regra_imagem(request, pk):
     if not r or not r.imagem:
         return erro('Sem imagem.', 404)
     return servir_arquivo(r.imagem, f'regra-{r.id}')
+
+
+
+# ---------- Planilha de pacotes ("POP convênios.xlsx") ----------
+# Resumo (dentro/fora do pacote de consulta) + cruzamento → regra "Pacote de consulta" de cada convênio.
+# Pacotes de cirurgia (só HOB) → tabela PacoteCirurgia, trocada inteira a cada importação.
+def _planilha_pacotes(request):
+    from .pacotes import ler_planilha
+    f = request.FILES.get('arquivo')
+    if not f or not f.name.lower().endswith('.xlsx'):
+        raise ValueError('Envie a planilha .xlsx.')
+    if f.size > 15 * 1024 * 1024:
+        raise ValueError('Planilha muito grande (máximo 15 MB).')
+    return f.name[:200], ler_planilha(f.read())
+
+
+@api('regras', ('POST',))
+def pacotes_ler(request):
+    from .pacotes import casar_nomes, nomes_da_planilha
+    if request.user.perfil not in EDITAM_REGRAS:
+        return erro('Só TI, coordenação, supervisão ou diretoria importam a planilha.', 403)
+    try:
+        nome, d = _planilha_pacotes(request)
+    except ValueError as e:
+        return erro(str(e))
+    convs = list(Convenio.objects.filter(ativo=True).values_list('id', 'nome'))
+    return JsonResponse({'arquivo': nome, 'nomes': casar_nomes(nomes_da_planilha(d), convs),
+                         'totais': {'resumo': len(d['resumo']), 'cruzamento': len(d['cruzamento']), 'pacotes': len(d['pacotes'])}})
+
+
+@api('regras', ('POST',))
+def pacotes_gravar(request):
+    from .pacotes import TITULO_REGRA, texto_regra
+    u = request.user
+    if u.perfil not in EDITAM_REGRAS:
+        return erro('Só TI, coordenação, supervisão ou diretoria importam a planilha.', 403)
+    try:
+        nome, d = _planilha_pacotes(request)
+        mapa = json.loads(request.POST.get('mapa') or '{}')
+    except ValueError as e:
+        return erro(str(e) if not isinstance(e, json.JSONDecodeError) else 'Conferência inválida.')
+    validos = set(Convenio.objects.values_list('id', flat=True))
+    ids = {str(k): [int(i) for i in v if str(i).isdigit() and int(i) in validos] for k, v in mapa.items() if isinstance(v, list)}
+    por_conv = {}
+    for r in d['resumo']:
+        for cid in ids.get(r['nome'], []):
+            x = por_conv.setdefault(cid, {'dentro': [], 'fora': [], 'cruz': []})
+            x['dentro'] += [t for t in r['dentro'] if t not in x['dentro']]
+            x['fora'] += [t for t in r['fora'] if t not in x['fora']]
+    for n, itens in d['cruzamento'].items():
+        for cid in ids.get(n, []):
+            x = por_conv.setdefault(cid, {'dentro': [], 'fora': [], 'cruz': []})
+            x['cruz'] += [c for c in itens if c not in x['cruz']]
+    with transaction.atomic():
+        regras = 0
+        for cid, x in por_conv.items():
+            campos = texto_regra({'dentro': x['dentro'], 'fora': x['fora']}, x['cruz'])
+            r = RegraConvenio.objects.filter(convenio_id=cid, unidade='', titulo=TITULO_REGRA).first() or \
+                RegraConvenio(convenio_id=cid, unidade='', titulo=TITULO_REGRA)
+            r.composicao, r.observacao, r.descricao, r.atualizado_por = campos['composicao'], campos['observacao'], campos['descricao'], u
+            r.save()
+            regras += 1
+        PacoteCirurgia.objects.all().delete()
+        novos = []
+        for p in d['pacotes']:
+            alvo = ids.get(p['convenio'], [])
+            novos.append(PacoteCirurgia(convenio_id=alvo[0] if alvo else None, convenio_nome=p['convenio'][:120],
+                                        numero=p['numero'][:30], codigo=p['codigo'][:30], procedimento=p['procedimento'][:300],
+                                        itens_incluidos=p['itens_incluidos'], categorias_incluidas=p['categorias_incluidas'],
+                                        itens_excluidos=p['itens_excluidos'], categorias_excluidas=p['categorias_excluidas'],
+                                        unidade=p['unidade'][:120]))
+        PacoteCirurgia.objects.bulk_create(novos, batch_size=500)
+        resumo = {'regras': regras, 'pacotes': len(novos), 'pacotesComConvenio': sum(1 for n in novos if n.convenio_id)}
+        ImportacaoPacotes.objects.create(arquivo=nome, importado_por=u, resumo=resumo)
+    return JsonResponse(resumo)
+
+
+def pacote_json(p):
+    return {'id': p.id, 'convenio': p.convenio.nome if p.convenio else p.convenio_nome, 'convenioPlanilha': p.convenio_nome,
+            'numero': p.numero, 'codigo': p.codigo, 'procedimento': p.procedimento,
+            'itensIncluidos': p.itens_incluidos, 'categoriasIncluidas': p.categorias_incluidas,
+            'itensExcluidos': p.itens_excluidos, 'categoriasExcluidas': p.categorias_excluidas, 'unidade': p.unidade}
+
+
+@api('regras')
+def pacotes_cirurgia(request):
+    q = request.GET
+    qs = PacoteCirurgia.objects.select_related('convenio')
+    conv = str(q.get('convenio') or '').strip()
+    if conv:
+        qs = qs.filter(convenio_id=conv) if conv.isdigit() else qs.filter(Q(convenio__nome__iexact=conv) | Q(convenio_nome__iexact=conv))
+    busca = str(q.get('busca') or '').strip()[:80]
+    if busca:
+        qs = qs.filter(Q(procedimento__icontains=busca) | Q(codigo__startswith=busca) | Q(numero=busca))
+    if q.get('unidade'):
+        qs = qs.filter(unidade=q['unidade'])
+    ultima = ImportacaoPacotes.objects.select_related('importado_por').first()
+    info = {'importadoEm': iso(ultima.importado_em), 'arquivo': ultima.arquivo,
+            'importadoPor': ultima.importado_por.nome if ultima.importado_por else None} if ultima else None
+    if not conv and len(busca) < 3:
+        return JsonResponse({'total': PacoteCirurgia.objects.count(), 'itens': [], 'unidades': [], 'importacao': info})
+    unidades = sorted(set(qs.values_list('unidade', flat=True)))
+    return JsonResponse({'total': qs.count(), 'itens': [pacote_json(p) for p in qs[:200]], 'unidades': unidades, 'importacao': info})
 
 
 

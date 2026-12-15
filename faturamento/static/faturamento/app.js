@@ -3001,13 +3001,16 @@ function cartaoRegra(r, editar) {
     <h2>${esc(r.convenio)} <small class="apagado">${r.unidade ? `unidade ${esc(r.unidade)}` : 'todas as unidades'}</small>
       ${editar ? `<span class="acoes"><button class="btn btn-claro btn-mini" data-editar-regra>Editar</button><button class="btn btn-perigo btn-mini" data-apagar-regra>Apagar</button></span>` : ''}</h2>
     ${r.titulo ? `<h3 class="regra-titulo">${esc(r.titulo)}</h3>` : ''}
-    ${linhaTabela ? `<div class="tabela-caixa"><table class="regra-tabela"><thead><tr><th>Código de envio para o convênio</th><th>Descrição</th><th>Composição do pacote</th></tr></thead>
+    ${r.titulo === 'Pacote de consulta' ? `<div class="tabela-caixa"><table class="regra-tabela"><thead><tr><th>Dentro do pacote de consulta</th><th>Fora do pacote</th></tr></thead>
+      <tbody><tr><td class="regra-texto">${esc(r.composicao) || '—'}</td><td class="regra-texto">${esc(String(r.observacao || '').replace(/^Fora do pacote: /, '')) || '—'}</td></tr></tbody></table></div>
+      ${r.descricao ? `<details class="regra-conferencia"><summary>Conferência dos exames com a tabela de pacotes</summary><p class="regra-texto">${esc(r.descricao.replace(/^Conferência dos exames com a tabela de pacotes:\n/, ''))}</p></details>` : ''}` : ''}
+    ${linhaTabela && r.titulo !== 'Pacote de consulta' ? `<div class="tabela-caixa"><table class="regra-tabela"><thead><tr><th>Código de envio para o convênio</th><th>Descrição</th><th>Composição do pacote</th></tr></thead>
       <tbody><tr><td class="regra-codigo">${esc(r.codigo_envio)}</td><td>${esc(r.descricao)}</td><td class="regra-texto">${esc(r.composicao)}</td></tr></tbody></table></div>` : ''}
     <div class="regra-dados">
       ${r.codigo_autorizacao ? `<div><span>Código na autorização</span><b>${esc(r.codigo_autorizacao)}</b></div>` : ''}
       ${aut ? `<div><span>Precisa de autorização</span><b>${aut}</b></div>` : ''}
     </div>
-    ${r.observacao ? `<p class="regra-texto">${esc(r.observacao)}</p>` : ''}
+    ${r.observacao && r.titulo !== 'Pacote de consulta' ? `<p class="regra-texto">${esc(r.observacao)}</p>` : ''}
     ${r.imagem ? `<a href="/api/regras/${r.id}/imagem" target="_blank" rel="noopener"><img class="regra-imagem" src="/api/regras/${r.id}/imagem" alt="Imagem da regra"></a>` : ''}
     <p class="apagado regra-rodape">${r.atualizado_por ? `Atualizado por ${esc(r.atualizado_por)} em ${dataBR(String(r.atualizado_em).slice(0, 10))}` : ''}</p>
   </div>`;
@@ -3047,14 +3050,78 @@ async function telaRegras() {
   const editar = EDITAM_REGRAS.includes(estado.usuario.perfil);
   $('#conteudo').innerHTML = `
     <div class="topo"><div><h1>Regras dos convênios</h1><p>Escolha o convênio e a unidade para ver o pacote, os códigos e o que precisa na autorização.</p></div>
-      ${editar ? '<button class="btn btn-primario" id="nova-regra">Nova regra</button>' : ''}</div>
+      ${editar ? '<div class="acoes"><label class="btn btn-claro">Importar planilha de pacotes (.xlsx)<input type="file" id="pacotes-arquivo" accept=".xlsx" hidden></label><button class="btn btn-primario" id="nova-regra">Nova regra</button></div>' : ''}</div>
     <div class="cartao"><div class="filtros">
       <div class="campo"><label>Convênio</label><input id="r-conv" list="lista-convenios-filtro" placeholder="ex.: Cassi" value="${esc(filtroRegras.convenio)}">
         <datalist id="lista-convenios-filtro">${estado.convenios.filter((c) => c.ativo).map((c) => `<option value="${esc(c.nome)}">`).join('')}</datalist></div>
       <div class="campo"><label>Unidade</label><input id="r-unid" placeholder="ex.: ISOB" value="${esc(filtroRegras.unidade)}"></div>
     </div></div>
-    <div id="r-lista"></div>`;
+    <div id="r-lista"></div>
+    <div class="cartao" id="r-pacotes"><h2>Pacotes de cirurgia (HOB)</h2>
+      <div class="filtros"><div class="campo"><label>Procedimento ou código</label><input id="p-busca" placeholder="ex.: facectomia ou 30306027"></div>
+        <div class="campo"><label>Estabelecimento</label><select id="p-unid"><option value="">Todos</option></select></div></div>
+      <div id="p-lista"></div></div>`;
+  const carregarPacotes = tentar(async () => {
+    const r = await api(`/api/regras/pacotes?${qs({ convenio: $('#r-conv').value.trim(), busca: $('#p-busca').value.trim(), unidade: $('#p-unid').value })}`);
+    const sel = $('#p-unid'); const atual = sel.value;
+    if (r.unidades.length) sel.innerHTML = '<option value="">Todos</option>' + r.unidades.map((u) => `<option ${u === atual ? 'selected' : ''}>${esc(u)}</option>`).join('');
+    const origem = r.importacao ? `<p class="apagado">Planilha ${esc(r.importacao.arquivo)} · importada em ${dataHora(r.importacao.importadoEm)}${r.importacao.importadoPor ? ` por ${esc(r.importacao.importadoPor)}` : ''}</p>` : '';
+    if (!r.itens.length) {
+      $('#p-lista').innerHTML = origem + `<p class="apagado">${!r.total && !$('#r-conv').value.trim() && !$('#p-busca').value.trim() ? 'Nenhum pacote importado ainda.' : $('#r-conv').value.trim() || $('#p-busca').value.trim().length >= 3 ? 'Nenhum pacote encontrado.' : `${r.total} pacotes. Escolha o convênio acima ou busque o procedimento.`}</p>`;
+      return;
+    }
+    $('#p-lista').innerHTML = `${origem}<p class="apagado">${r.total} pacote(s)${r.total > r.itens.length ? `, mostrando ${r.itens.length}: refine a busca` : ''}</p>
+      <div class="tabela-caixa"><table><thead><tr><th>Convênio</th><th>Pacote</th><th>Código</th><th>Procedimento</th><th>Estabelecimento</th><th></th></tr></thead><tbody>
+      ${r.itens.map((p, i) => `<tr><td>${esc(p.convenio)}</td><td>${esc(p.numero)}</td><td class="regra-codigo">${esc(p.codigo)}</td><td>${esc(p.procedimento)}</td>
+        <td>${esc(p.unidade.replace(/^HOB Brasilia - /, ''))}</td><td><button class="link-faq" data-pacote="${i}">o que inclui</button></td></tr>`).join('')}</tbody></table></div>`;
+    $('#p-lista').onclick = (e) => {
+      const b = e.target.closest('[data-pacote]');
+      if (!b) return;
+      const p = r.itens[Number(b.dataset.pacote)];
+      const bloco = (t, v) => (v ? `<h3 class="regra-titulo">${t}</h3><p class="regra-texto">${esc(v).replace(/; /g, '\n')}</p>` : '');
+      modal(`<h2>${esc(p.procedimento)}</h2><p class="apagado">${esc(p.convenio)} · pacote ${esc(p.numero)} · código ${esc(p.codigo)} · ${esc(p.unidade)}</p>
+        ${bloco('Itens incluídos', p.itensIncluidos)}${bloco('Categorias incluídas', p.categoriasIncluidas)}
+        ${bloco('Itens excluídos (fora do pacote)', p.itensExcluidos)}${bloco('Categorias excluídas (fora do pacote)', p.categoriasExcluidas)}
+        <div class="acoes"><button class="btn btn-claro" data-fechar>Fechar</button></div>`);
+    };
+  });
+  let tp = null;
+  $('#p-busca').addEventListener('input', () => { clearTimeout(tp); tp = setTimeout(carregarPacotes, 300); });
+  $('#p-unid').addEventListener('change', carregarPacotes);
+  $('#pacotes-arquivo')?.addEventListener('change', tentar(async (e) => {
+    const arq = e.target.files[0];
+    e.target.value = '';
+    if (!arq) return;
+    const fd = new FormData(); fd.append('arquivo', arq);
+    avisar('Lendo a planilha…');
+    const d = await api('/api/regras/pacotes/ler', { method: 'POST', body: fd });
+    const opcoes = (sel) => '<option value="">não importar</option>' + estado.convenios.filter((c) => c.ativo)
+      .map((c) => `<option value="${c.id}" ${String(sel) === String(c.id) ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
+    modal(`<h2>Conferir antes de gravar</h2><p class="apagado">${esc(d.arquivo)} · ${d.totais.resumo} no resumo · ${d.totais.cruzamento} no cruzamento · ${d.totais.pacotes} pacotes de cirurgia do HOB</p>
+      <p>Confira de qual convênio do Faturale é cada nome da planilha. A regra "Pacote de consulta" de cada convênio é refeita; as outras regras não mudam. Os pacotes de cirurgia são trocados pelos da planilha.</p>
+      <div class="tabela-caixa pacotes-previa"><table><thead><tr><th>Na planilha</th><th>Tem</th><th>Convênio no Faturale</th></tr></thead><tbody>
+      ${d.nomes.map((x, i) => `<tr><td><b>${esc(x.nome)}</b></td><td><small>${[x.resumo ? 'resumo' : '', x.cruzamento ? `${x.cruzamento} exame(s)` : '', x.pacotes ? `${x.pacotes} pacote(s)` : ''].filter(Boolean).join(' · ')}</small></td>
+        <td><select data-nome="${i}">${opcoes(x.convenios[0])}</select>${x.convenios.length > 1 ? `<br><small class="apagado">também: ${x.convenios.slice(1).map((id) => esc(estado.convenios.find((c) => c.id === id)?.nome || '')).join(', ')}</small>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="acoes"><button class="btn btn-claro" data-fechar>Cancelar</button><button class="btn btn-primario" data-gravar-pacotes>Gravar</button></div>`, (fundo, fechar) => {
+      $('[data-gravar-pacotes]', fundo).addEventListener('click', tentar(async (ev) => {
+        const mapa = {};
+        d.nomes.forEach((x, i) => {
+          const v = $(`[data-nome="${i}"]`, fundo).value;
+          mapa[x.nome] = v ? [Number(v), ...x.convenios.slice(1).filter((id) => id !== Number(v))] : [];
+        });
+        const g = new FormData(); g.append('arquivo', arq); g.append('mapa', JSON.stringify(mapa));
+        ev.target.disabled = true;
+        try {
+          const r = await api('/api/regras/pacotes/gravar', { method: 'POST', body: g });
+          fechar(); avisar(`Gravado: ${r.regras} regra(s) de pacote de consulta e ${r.pacotes} pacotes de cirurgia.`);
+          carregar();
+        } finally { ev.target.disabled = false; }
+      }));
+    });
+  }));
   const carregar = tentar(async () => {
+    carregarPacotes();
     filtroRegras.convenio = $('#r-conv').value.trim();
     filtroRegras.unidade = $('#r-unid').value.trim();
     const lista = await api(`/api/regras?${qs({ convenio: filtroRegras.convenio, unidade: filtroRegras.unidade })}`);

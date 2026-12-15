@@ -883,3 +883,9 @@ p.pt-pendente { display: block; padding: 8px 10px; font-size: 13.5px; }
 .bh-historico li { padding: 8px 0; border-bottom: 1px solid #eef1f6; font-size: 14px; }
 .bh-ok { color: var(--verde); font-weight: 600; margin-bottom: 10px; }
 .bh-alerta { background: var(--vermelho-suave); color: var(--vermelho); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; }
+
+/* Regras: pacote de consulta e pacotes de cirurgia */
+.regra-conferencia { margin-top: 10px; font-size: 13px; }
+.regra-conferencia summary { cursor: pointer; color: var(--azul); font-weight: 600; }
+.pacotes-previa { max-height: 55vh; overflow: auto; margin: 10px 0; }
+.pacotes-previa select { max-width: 220px; }

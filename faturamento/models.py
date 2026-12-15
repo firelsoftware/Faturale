@@ -324,6 +324,40 @@ class RegraConvenio(models.Model):
         return f'{self.convenio} · {self.unidade or "todas"}: {self.titulo or self.codigo_envio}'
 
 
+
+class PacoteCirurgia(models.Model):
+    """Composição dos pacotes de cirurgia (planilha "POP convênios", aba Detalhamento dos Pacotes).
+    Só os estabelecimentos do HOB. A importação troca a tabela inteira."""
+    convenio = models.ForeignKey(Convenio, models.SET_NULL, null=True, blank=True, related_name='pacotes_cirurgia')
+    convenio_nome = models.CharField('convênio na planilha', max_length=120)
+    numero = models.CharField('nº do pacote', max_length=30, blank=True)
+    codigo = models.CharField('código do procedimento', max_length=30, blank=True)
+    procedimento = models.CharField(max_length=300)
+    itens_incluidos = models.TextField(blank=True)
+    categorias_incluidas = models.TextField(blank=True)
+    itens_excluidos = models.TextField(blank=True)
+    categorias_excluidas = models.TextField(blank=True)
+    unidade = models.CharField('estabelecimento', max_length=120, blank=True)
+
+    class Meta:
+        ordering = ['convenio_nome', 'procedimento', 'unidade']
+        verbose_name = 'pacote de cirurgia'
+        verbose_name_plural = 'pacotes de cirurgia'
+
+    def __str__(self):
+        return f'{self.convenio_nome} · {self.procedimento}'
+
+
+class ImportacaoPacotes(models.Model):
+    """Quando a planilha de pacotes foi importada e por quem."""
+    arquivo = models.CharField(max_length=200, blank=True)
+    importado_em = models.DateTimeField(auto_now_add=True)
+    importado_por = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')
+    resumo = models.JSONField(default=dict, blank=True)  # contagens
+
+    class Meta:
+        ordering = ['-id']
+
 class SolicitacaoTitular(models.Model):
     """Pedido de direito do titular (LGPD, art. 18) feito pela própria pessoa em "Meus dados".
     O TI responde. Fica guardado como registro de que o pedido foi atendido."""
