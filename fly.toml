@@ -9,7 +9,9 @@ primary_region = 'gru'
   DJANGO_ALLOWED_HOSTS = 'faturale-firel.fly.dev,faturale.firelsoft.com.br,firelsoft.com.br,www.firelsoft.com.br'
   DJANGO_CSRF_ORIGINS = 'https://faturale-firel.fly.dev,https://faturale.firelsoft.com.br'
   FATURALE_ENDERECO = 'faturale.firelsoft.com.br'
-  FATURALE_REDIRECIONAR = 'firelsoft.com.br,www.firelsoft.com.br'
+  # Página da Firelsoft: fica no app da Líndice (ver faturamento/redirecionar.py)
+  FATURALE_ENCAMINHAR = 'firelsoft.com.br,www.firelsoft.com.br'
+  FATURALE_ENCAMINHAR_PARA = 'lindice-firel'
 
 [http_service]
   internal_port = 8000

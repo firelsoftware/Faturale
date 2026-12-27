@@ -64,7 +64,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
-    'faturamento.redirecionar.RedirecionarDominio',  # firelsoft.com.br -> faturale.firelsoft.com.br
+    'faturamento.redirecionar.EncaminharDominio',  # firelsoft.com.br -> página da Firelsoft, em outro app do Fly
     'django.middleware.csp.ContentSecurityPolicyMiddleware',  # CSP: só scripts do próprio sistema
     'faturamento.seguranca.CabecalhosDeSeguranca',
     'whitenoise.middleware.WhiteNoiseMiddleware',  # serve app.js/styles.css no servidor
@@ -215,6 +215,8 @@ LOGGING = {
     'loggers': {'faturale.seguranca': {'handlers': ['console'], 'level': 'INFO', 'propagate': False}},
 }
 
-# Endereço oficial do sistema e endereços que levam até ele (ex.: firelsoft.com.br sem o "faturale.")
+# Endereço oficial do sistema
 FATURALE_ENDERECO = os.environ.get('FATURALE_ENDERECO', '')
-FATURALE_REDIRECIONAR = [h for h in os.environ.get('FATURALE_REDIRECIONAR', '').split(',') if h]
+# Endereços que chegam aqui mas são de outro app do Fly (ver faturamento/redirecionar.py)
+FATURALE_ENCAMINHAR = [h for h in os.environ.get('FATURALE_ENCAMINHAR', '').split(',') if h]
+FATURALE_ENCAMINHAR_PARA = os.environ.get('FATURALE_ENCAMINHAR_PARA', '')
