@@ -53,6 +53,7 @@ urlpatterns = [
     path('api/validador', v.validador_xml),
     path('api/validador/corrigir', v.validador_corrigir),
     path('api/validador/guia', v.validador_guia),
+    path('api/validador/converter', v.validador_converter),
     path('api/alertas', v.alertas),
     path('api/versao', v.versao),
     path('api/mensagens', v.mensagens),

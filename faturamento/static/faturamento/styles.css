@@ -748,7 +748,7 @@ p.pt-pendente { display: block; padding: 8px 10px; font-size: 13.5px; }
 .val-cartao { border-left: 4px solid var(--borda); }
 .val-cartao.ok { border-left-color: var(--verde); }
 .val-cartao.erro { border-left-color: var(--vermelho); }
-.val-cartao.alerta { border-left-color: var(--amarelo); }
+.val-cartao.val-incerto { border-left-color: var(--amarelo); }
 .val-cab { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .val-titulo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .val-titulo b { font-size: 17px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -756,24 +756,24 @@ p.pt-pendente { display: block; padding: 8px 10px; font-size: 13.5px; }
 .val-status { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 20px; flex: none; color: #fff; background: var(--prata); }
 .val-status.ok { background: var(--verde); }
 .val-status.erro { background: var(--vermelho); }
-.val-status.alerta { background: var(--amarelo); }
+.val-status.val-incerto { background: var(--amarelo); }
 .val-giro { width: 20px; height: 20px; border: 3px solid rgba(255,255,255,.5); border-top-color: #fff; border-radius: 50%; animation: val-gira .8s linear infinite; }
 @keyframes val-gira { to { transform: rotate(360deg); } }
 .val-selo { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: var(--fundo); color: var(--texto-2); }
 .val-selo.ok { background: var(--verde-suave); color: var(--verde); }
 .val-selo.erro { background: var(--vermelho-suave); color: var(--vermelho); }
-.val-selo.alerta { background: var(--amarelo-suave); color: var(--amarelo); }
+.val-selo.val-incerto { background: var(--amarelo-suave); color: var(--amarelo); }
 .val-checks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
 .val-check { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border-radius: 10px; border: 1px solid var(--borda); background: #fbfcfe; min-width: 0; }
 .val-check > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .val-check > div > span { color: var(--texto-2); font-size: 13px; }
 .val-check.ok { background: var(--verde-suave); border-color: #b9e6d2; }
 .val-check.erro { background: var(--vermelho-suave); border-color: #f2c4c9; }
-.val-check.alerta { background: var(--amarelo-suave); border-color: #f0dca8; }
+.val-check.val-incerto { background: var(--amarelo-suave); border-color: #f0dca8; }
 .val-bola { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none; font-weight: 800; font-size: 13px; color: #fff; background: var(--prata); }
 .val-check.ok .val-bola { background: var(--verde); }
 .val-check.erro .val-bola { background: var(--vermelho); }
-.val-check.alerta .val-bola { background: var(--amarelo); }
+.val-check.val-incerto .val-bola { background: var(--amarelo); }
 .val-hash { display: block; font-size: 11px; margin: 6px 0; color: var(--texto); overflow-wrap: anywhere; }
 .val-check .btn { align-self: flex-start; }
 .val-aviso { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--amarelo-suave); color: #7a5600; font-size: 13px; }
@@ -822,6 +822,14 @@ p.pt-pendente { display: block; padding: 8px 10px; font-size: 13.5px; }
 .val-diverg > b { color: #7a5600; }
 .val-diverg-linha { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .val-diverg-linha span { margin-right: auto; }
+/* Trocar a versão do TISS */
+.val-conv-relato { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; padding: 12px 14px; border-top: 1px solid #eef1f6; }
+.val-conv-bloco { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.val-conv-bloco small { color: var(--texto-2); }
+.val-conv-perguntas { padding: 12px 14px; background: var(--amarelo-suave); border-top: 1px solid #f0dca8; gap: 8px; }
+.val-conv-perguntas label { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.val-conv-perguntas select, .val-conv-perguntas input { padding: 6px 9px; border: 1px solid var(--borda); border-radius: 7px; background: #fff; font: inherit; font-size: 13px; width: 320px; max-width: 100%; }
+.val-ajuste > .val-aplicar { margin: 0 14px 12px; }
 .val-regra { background: #eef4ff; border-color: #c9dafc; }
 .val-regra > b { color: var(--azul); }
 .val-regra small, .val-regras-outras small { color: var(--texto-2); }

@@ -29,7 +29,7 @@ def _pasta(versao):
     return ''.join(p.zfill(2) for p in partes)
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=6)
 def esquema(versao):
     """Esquema da versão (ex.: '4.01.00'), ou None se não houver o pacote dela."""
     pasta = _pasta(versao)
@@ -83,6 +83,15 @@ def _tipos(versao):
     return tipos, elementos
 
 
+# Rótulos que o esquema não traz (tabelas de domínio 50, 76 e 77 da ANS)
+ROTULOS = {
+    'tipoAtendimento': {'22': 'Telessaúde', '23': 'Exame'},
+    'regimeAtendimento': {'01': 'Ambulatorial', '02': 'Domiciliar', '03': 'Internação', '04': 'Pronto-socorro', '05': 'Telessaúde'},
+    'saudeOcupacional': {'01': 'Admissional', '02': 'Demissional', '03': 'Periódico', '04': 'Retorno ao trabalho',
+                         '05': 'Mudança de função', '06': 'Promoção à saúde'},
+}
+
+
 def opcoes(versao, campo, odonto=False):
     """[{valor, rotulo}] permitidos para o campo nesta versão (vazio se o campo é livre)."""
     tipos, elementos = _tipos(versao)
@@ -93,7 +102,7 @@ def opcoes(versao, campo, odonto=False):
         for v, rot in tipos.get(t, []):
             if v not in vistos:
                 vistos.add(v)
-                saida.append({'valor': v, 'rotulo': rot})
+                saida.append({'valor': v, 'rotulo': rot or ROTULOS.get(campo, {}).get(v, '')})
     return saida
 
 
@@ -577,7 +586,7 @@ def validar(raw, nome=''):
     xsd = esquema(versao) if versao else None
     if not xsd:
         r['avisos'].append(f'Não tenho o esquema da versão {versao or "(não informada)"}. '
-                           f'Versões disponíveis: {", ".join(r["versoes"])}. A estrutura não foi conferida.')
+                           f'Tenho da {r["versoes"][0]} até a {r["versoes"][-1]}. A estrutura não foi conferida.')
         return r
     r['temEsquema'] = True
     xsd.validate(etree.ElementTree(raiz))
@@ -783,14 +792,19 @@ def corrigir(raw, alteracoes):
                 alvo.append(novo)
             aplicadas += 1
 
-    novo = _serializar(raiz, raw)
+    return _fechar(raiz, raw), aplicadas, avisos
+
+
+def _fechar(raiz, original):
+    """Bytes do arquivo com o hash recalculado (maiúsculo ou minúsculo, como veio)."""
+    novo = _serializar(raiz, original)
     h = raiz.find(f'.//{{{NS}}}hash')
     if h is not None:
         informado = (h.text or '').strip()
         calc = calcular_hash(novo)
         h.text = calc.upper() if informado and informado.isupper() else calc
-        novo = _serializar(raiz, raw)
-    return novo, aplicadas, avisos
+        novo = _serializar(raiz, original)
+    return novo
 
 
 CAMPOS_REMOVIVEIS = {'senha', 'dataValidadeSenha'}

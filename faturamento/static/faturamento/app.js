@@ -2449,7 +2449,7 @@ async function telaValidador() {
       <label class="solta val-solta" id="val-solta">
         ${icone('validador')}
         <b>Arraste os XML aqui ou clique para escolher</b>
-        <span>Valida na hora · TISS <span id="val-versoes">3.05.00, 4.01.00 e 4.03.00</span> · até 15 MB por arquivo</span>
+        <span>Valida na hora · TISS <span id="val-versoes">3.02.00 a 4.03.00</span> · até 15 MB por arquivo</span>
         <input type="file" accept=".xml,text/xml" multiple hidden id="val-arquivo">
       </label>
     </div>
@@ -2460,6 +2460,7 @@ async function telaValidador() {
   solta.addEventListener('drop', (e) => { e.preventDefault(); solta.classList.remove('arrastando'); validarArquivos([...e.dataTransfer.files]); });
   $('#val-arquivo').addEventListener('change', (e) => { validarArquivos([...e.target.files]); e.target.value = ''; });
   $('#val-lista').addEventListener('click', cliqueValidador);
+  $('#val-lista').addEventListener('change', mudouConversao);
   $('#val-lista').addEventListener('input', (e) => {
     if (e.target.matches('[data-val-busca]')) filtrarErros(e.target);
     if (e.target.matches('[data-item-q], [data-item-u]')) previaItem(e.target.closest('tr'));
@@ -2485,7 +2486,7 @@ async function validarArquivos(arquivos) {
       const fd = new FormData();
       fd.append('arquivo', item.arquivo);
       item.r = await api('/api/validador', { method: 'POST', body: fd });
-      if (item.r.versoes?.length && $('#val-versoes')) $('#val-versoes').textContent = item.r.versoes.join(', ').replace(/, ([^,]*)$/, ' e $1');
+      if (item.r.versoes?.length && $('#val-versoes')) $('#val-versoes').textContent = `${item.r.versoes[0]} a ${item.r.versoes.at(-1)}`;
     } catch (e) {
       item.falha = e.message;
     }
@@ -2496,13 +2497,13 @@ async function validarArquivos(arquivos) {
 
 function situacaoVal(r) {
   if (!r.bemFormado) return { cls: 'erro', titulo: 'XML com defeito', selo: 'Não abre' };
-  if (r.avisos.length && !r.temEsquema) return { cls: 'alerta', titulo: 'Não conferido', selo: 'Sem esquema' };
+  if (r.avisos.length && !r.temEsquema) return { cls: 'val-incerto', titulo: 'Não conferido', selo: 'Sem esquema' };
   const n = r.errosTotal + (r.hash && !r.hash.confere ? 1 : 0) + (r.divergencias?.length || 0);
   return n ? { cls: 'erro', titulo: 'Com problemas', selo: `${n} problema${n > 1 ? 's' : ''}` } : { cls: 'ok', titulo: 'Válido', selo: 'Pronto para enviar' };
 }
 
 function checkVal(estado, titulo, texto, extra = '') {
-  const simbolo = { ok: '✓', erro: '!', alerta: '?', neutro: '–' }[estado];
+  const simbolo = { ok: '✓', erro: '!', 'val-incerto': '?', neutro: '–' }[estado];
   return `<div class="val-check ${estado}"><span class="val-bola">${simbolo}</span><div><b>${titulo}</b><span>${texto}</span>${extra}</div></div>`;
 }
 
@@ -2517,7 +2518,7 @@ function cartaoVal(item) {
   const res = r.resumo || {};
   const h = r.hash;
   const estrutura = !r.bemFormado ? checkVal('neutro', 'Estrutura TISS', 'Não conferida: o XML não abre.')
-    : !r.temEsquema ? checkVal('alerta', `Estrutura TISS ${esc(r.versao || '')}`, 'Sem o esquema desta versão.')
+    : !r.temEsquema ? checkVal('val-incerto', `Estrutura TISS ${esc(r.versao || '')}`, 'Sem o esquema desta versão.')
       : r.estruturaOk ? checkVal('ok', `Estrutura TISS ${esc(r.versao)}`, 'Igual ao esquema da ANS.')
         : checkVal('erro', `Estrutura TISS ${esc(r.versao)}`, `${r.errosTotal} erro${r.errosTotal > 1 ? 's' : ''} de estrutura.`);
   const hashCheck = !h ? checkVal('neutro', 'Hash', 'Não conferido.')
@@ -2557,7 +2558,7 @@ function cartaoVal(item) {
         <button class="btn btn-primario btn-mini" data-val-aplicar="${item.id}">Aplicar correções e validar</button></div>` : ''}
     </div>`;
   return `<div class="cartao val-cartao ${s.cls}">
-    <div class="val-cab"><span class="val-status ${s.cls}">${s.cls === 'ok' ? '✓' : s.cls === 'alerta' ? '?' : '!'}</span>
+    <div class="val-cab"><span class="val-status ${s.cls}">${s.cls === 'ok' ? '✓' : s.cls === 'val-incerto' ? '?' : '!'}</span>
       <div class="val-titulo"><b>${res.numeroLote ? `Lote ${esc(res.numeroLote)}` : esc(item.nome)} <span class="val-selo ${s.cls}">${s.selo}</span></b>
         <small>${esc(item.nome)}${r.versao ? ` · TISS ${esc(r.versao)}` : ''}${item.alteracoes ? ` · <span class="val-corrigido">corrigido aqui: ${item.alteracoes} alteraç${item.alteracoes > 1 ? 'ões' : 'ão'}</span>` : ''}</small></div>
       <div class="acoes">${item.alteracoes ? `<button class="btn btn-primario btn-mini" data-val-baixar="${item.id}">Baixar corrigido</button>
@@ -2572,15 +2573,83 @@ function cartaoVal(item) {
     ${chips ? `<div class="val-resumo">${chips}</div>` : ''}
     ${avisoRegras(item)}
     ${avisoDivergencias(item)}
+    ${converterVersao(item)}
     ${editarGuia(item)}
     ${ajusteLote(item)}
     ${erros}
   </div>`;
 }
 
+// ---------- Trocar a versão do TISS ----------
+function converterVersao(item) {
+  const r = item.r, c = item.conv;
+  if (!r.bemFormado || !r.resumo?.guias || !/^([3-9]|\d\d)\./.test(r.versao || '')) return '';
+  const linhas = (titulo, lista, txt) => (!lista.length ? '' : `<div class="val-conv-bloco"><b>${titulo}</b>${lista.map((x) => `<span>${txt(x)}</span>`).join('')}</div>`);
+  const vezes = (n) => `<small>${n}×</small>`;
+  const erros = c ? [...new Set(c.resp.resultado.erros.map((e) => (e.correcao?.tipo === 'inserir' ? nomeCampo(e.correcao.campos[0]) : nomeCampo(e.campo))))] : [];
+  const relato = !c ? '' : `
+    ${c.resp.perguntas.length ? `<div class="val-conv-bloco val-conv-perguntas"><b>O arquivo não diz. Você escolhe:</b>
+      ${c.resp.perguntas.map((p) => `<label>${esc(p.pergunta)} ${vezes(p.qtd)}
+        ${p.opcoes.length ? `<select data-conv-resp="${esc(p.chave)}"><option value="">Escolha…</option>${p.opcoes.map((o) => `<option value="${esc(o.valor)}" ${o.valor === p.resposta ? 'selected' : ''}>${esc(opcaoTxt(o))}</option>`).join('')}</select>`
+    : `<input data-conv-resp="${esc(p.chave)}" value="${esc(p.resposta)}" maxlength="70" placeholder="nome">`}</label>`).join('')}</div>` : ''}
+    <div class="val-conv-relato">
+      ${linhas('Sai do arquivo', c.resp.sai, (x) => `${esc(x.nome)} ${vezes(x.qtd)}${x.valores ? ` <small>(${esc(x.valores)})</small>` : ''}`)}
+      ${linhas('Entra', c.resp.entra, (x) => `${esc(x.nome)} ${vezes(x.qtd)}`)}
+      ${linhas('Muda', c.resp.muda, (x) => (x.para ? `${esc(x.nome)}: ${esc(x.de)} → ${esc(x.para)} ${vezes(x.qtd)}` : `${esc(x.nome)}: muda de lugar ${vezes(x.qtd)}`))}
+    </div>
+    <div class="val-aplicar"><span>${c.resp.pendentes ? 'Responda o que falta para continuar.'
+    : erros.length ? `Depois de trocar, falta corrigir: ${esc(erros.slice(0, 4).join(', '))}${erros.length > 4 ? ' e outros' : ''}. Os campos aparecem em "O que corrigir".`
+      : 'Fica válido na versão nova. Guias, itens e valores não mudam.'}</span>
+      <button class="btn btn-primario btn-mini" data-val-usar-conv="${item.id}" ${c.resp.pendentes ? 'disabled' : ''}>Trocar para ${esc(c.para)}</button></div>`;
+  return `<details class="val-ajuste" ${item.convAberto ? 'open' : ''}>
+    <summary data-val-ajuste="${item.id}" data-qual="convAberto"><b>Trocar a versão do TISS</b><span>hoje ${esc(r.versao)}: mostra o que muda antes de trocar</span></summary>
+    <div class="val-troca"><label>Para a versão <select data-conv-para="${item.id}"><option value="">Escolha…</option>
+      ${[...r.versoes].reverse().filter((v) => v !== r.versao).map((v) => `<option ${c?.para === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label></div>
+    ${relato}
+  </details>`;
+}
+
+async function previaConversao(item, para, escolhas) {
+  item.convAberto = true;
+  if (!para) { item.conv = null; return mostrarValidador(); }
+  const pedido = item.convPedido = (item.convPedido || 0) + 1;
+  const fd = new FormData();
+  fd.append('arquivo', item.arquivo, item.nome);
+  fd.append('para', para);
+  fd.append('escolhas', JSON.stringify(escolhas));
+  try {
+    const resp = await api('/api/validador/converter', { method: 'POST', body: fd });
+    if (item.convPedido === pedido) item.conv = { para, escolhas, resp };
+  } catch (e) {
+    if (item.convPedido === pedido) item.conv = null;
+    mostrarValidador();
+    throw e;
+  }
+  mostrarValidador();
+}
+
+function mudouConversao(e) {
+  const cartao = e.target.closest('.val-ajuste');
+  const sel = cartao?.querySelector('[data-conv-para]');
+  if (!sel || !e.target.matches('[data-conv-para], [data-conv-resp]')) return;
+  const item = resultadosVal.find((i) => i.id === sel.dataset.convPara);
+  const escolhas = { ...(item.conv?.escolhas || {}) };
+  cartao.querySelectorAll('[data-conv-resp]').forEach((c) => { escolhas[c.dataset.convResp] = c.value.trim(); });
+  tentar(previaConversao)(item, sel.value, escolhas);
+}
+
+async function usarConversao(item) {
+  const { para, resp } = item.conv;
+  trocarArquivo(item, resp.xml, 1, resp.resultado);
+  item.convertido = para;
+  item.conv = null; item.convAberto = false; item.guia = null;
+  mostrarValidador();
+  avisar(`Agora é TISS ${para}. Hash recalculado.${resp.resultado.errosTotal ? ' Veja o que falta corrigir.' : ''}`);
+}
+
 // ---------- Correções na tela ----------
 const CAMPOS_VAL = {
-  codigoTabela: 'Código da tabela', tipoAtendimento: 'Tipo de atendimento', caraterAtendimento: 'Caráter do atendimento',
+  nomeBeneficiario: 'Nome do beneficiário', codigoTabela: 'Código da tabela', tipoAtendimento: 'Tipo de atendimento', caraterAtendimento: 'Caráter do atendimento',
   regimeAtendimento: 'Regime de atendimento', indicacaoAcidente: 'Indicação de acidente', tipoConsulta: 'Tipo de consulta',
   viaAcesso: 'Via de acesso', tecnicaUtilizada: 'Técnica utilizada', conselhoProfissional: 'Conselho profissional', UF: 'UF do conselho',
   grauPart: 'Grau de participação', numeroCarteira: 'Carteirinha', quantidadeExecutada: 'Quantidade executada', senha: 'Senha',
@@ -2771,16 +2840,21 @@ async function salvarGuia(item, caixa) {
   await aplicarCorrecoes(item, lista);
 }
 
+function trocarArquivo(item, xml, alteracoes, resultado) {
+  const bytes = Uint8Array.from(atob(xml), (ch) => ch.charCodeAt(0));
+  item.original ||= item.arquivo;
+  item.arquivo = new File([bytes], item.nome, { type: 'text/xml' });
+  item.alteracoes = (item.alteracoes || 0) + alteracoes;
+  item.r = resultado;
+}
+
 async function aplicarCorrecoes(item, alteracoes) {
   const fd = new FormData();
   fd.append('arquivo', item.arquivo, item.nome);
   fd.append('alteracoes', JSON.stringify(alteracoes));
   const resp = await api('/api/validador/corrigir', { method: 'POST', body: fd });
-  const bytes = Uint8Array.from(atob(resp.xml), (ch) => ch.charCodeAt(0));
-  item.original ||= item.arquivo;
-  item.arquivo = new File([bytes], item.nome, { type: 'text/xml' });
-  item.alteracoes = (item.alteracoes || 0) + resp.aplicadas;
-  item.r = resp.resultado;
+  trocarArquivo(item, resp.xml, resp.aplicadas, resp.resultado);
+  item.conv = null;
   mostrarValidador();
   // A guia aberta é relida do arquivo novo (valores e totais atualizados)
   if (item.guia) { try { await abrirGuia(item, item.guia.numero, false); } catch { item.guia = null; mostrarValidador(); } }
@@ -2862,6 +2936,7 @@ function cliqueValidador(e) {
     const item = achar(b.dataset.valBuscarGuia);
     tentar(abrirGuia)(item, b.parentElement.querySelector('[data-val-numero]').value.trim());
   } else if (b.dataset.valAbrirGuia) tentar(abrirGuia)(achar(b.dataset.valAbrirGuia), b.dataset.numero);
+  else if (b.dataset.valUsarConv) tentar(usarConversao)(achar(b.dataset.valUsarConv));
   else if (b.dataset.valTotais) tentar(aplicarCorrecoes)(achar(b.dataset.valTotais), [{ tipo: 'totais', caminho: b.dataset.caminho }]);
   else if (b.dataset.valSalvarGuia) tentar(salvarGuia)(achar(b.dataset.valSalvarGuia), b.closest('.val-guia'));
   else if (b.dataset.valRegra) {
@@ -2912,7 +2987,7 @@ O hash é recalculado. Dá para desfazer com "Desfazer tudo".`)) return;
       para, guia: linha.querySelector('[data-guia]')?.value || '' }]);
   } else if (b.dataset.valBaixar) {
     const item = achar(b.dataset.valBaixar);
-    baixarArquivo(item.arquivo, item.nome.replace(/\.xml$/i, '') + '_corrigido.xml');
+    baixarArquivo(item.arquivo, item.nome.replace(/\.xml$/i, '') + (item.convertido ? `_TISS_${item.convertido}.xml` : '_corrigido.xml'));
   } else if (b.dataset.valDesfazer) {
     const item = achar(b.dataset.valDesfazer);
     resultadosVal = resultadosVal.filter((i) => i !== item);

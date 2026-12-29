@@ -23,7 +23,7 @@ from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 
-from . import validador_tiss
+from . import conversor_tiss, validador_tiss
 from .extrator import extrair_lote, ler_protocolo_xml
 from .seguranca import contar, excedeu, ip_do_cliente, log, senha_temporaria, zerar
 from .management.commands.semear import normalizar
@@ -1038,6 +1038,21 @@ def validador_corrigir(request):
     except ValueError as e:
         return erro(str(e))
     return JsonResponse({'xml': base64.b64encode(novo).decode('ascii'), 'aplicadas': aplicadas, 'avisos': avisos,
+                         'resultado': validador_tiss.validar(novo, arquivo.name)})
+
+
+@api('validador', ('POST',))
+def validador_converter(request):
+    """Passa o lote para outra versão do TISS. Devolve o arquivo e a lista do que muda; nada é gravado."""
+    arquivo = request.FILES.get('arquivo')
+    if not arquivo: return erro('Anexe o XML.')
+    if arquivo.size > validador_tiss.TAMANHO_MAXIMO: return erro('Arquivo grande demais (máximo 15 MB).')
+    try:
+        escolhas = json.loads(request.POST.get('escolhas') or '{}')
+        novo, relato = conversor_tiss.converter(arquivo.read(), str(request.POST.get('para') or ''), escolhas)
+    except ValueError as e:
+        return erro(str(e))
+    return JsonResponse({'xml': base64.b64encode(novo).decode('ascii'), **relato,
                          'resultado': validador_tiss.validar(novo, arquivo.name)})
 
 
