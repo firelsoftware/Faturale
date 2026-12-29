@@ -91,10 +91,11 @@ const ICONES = {
   regras: '<path d="M9 3h6a1 1 0 0 1 1 1v1h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2V4a1 1 0 0 1 1-1z"/><path d="M9 11h6M9 15h4"/>',
   validador: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
   bh: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/><path d="M19 4v4M17 6h4"/>',
+  remessa: '<path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/>',
   upload: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
 };
 const icone = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONES[n]}</svg>`;
-const NOMES_ABAS = { inicio: 'Visão geral', faturamento: 'Fatura', minha: 'Minha produção', xml: 'XML', calendario: 'Calendário', convenios: 'Convênios', regras: 'Regras', pm: 'PM (XML)', validador: 'Validador TISS', gestao: 'Gestão', producao: 'Relatórios', coordenacao: 'Coordenação', diretoria: 'Diretoria' , usuarios: 'Usuários', bh: 'BH+' };
+const NOMES_ABAS = { inicio: 'Visão geral', faturamento: 'Fatura', minha: 'Minha produção', xml: 'XML', calendario: 'Calendário', convenios: 'Convênios', regras: 'Regras', pm: 'PM (XML)', validador: 'Validador TISS', gestao: 'Gestão', producao: 'Relatórios', coordenacao: 'Coordenação', diretoria: 'Diretoria' , usuarios: 'Usuários', bh: 'BH+', remessa: 'Remessa' };
 
 // ---------- Estado ----------
 const estado = { usuario: null, convenios: [], faturistas: [], aba: null };
@@ -428,7 +429,7 @@ function abrirAba(aba) {
   carregarAlertas();
   vivo.pendente = false;
   verificarMudancas();
-  const telas = { inicio: telaInicio, faturamento: telaFaturamento, xml: telaXml, calendario: telaCalendario, convenios: telaConvenios, pm: telaPm, validador: telaValidador, minha: telaMinha, gestao: telaGestao, producao: telaCoordenacao, coordenacao: telaCoordenacao, diretoria: telaDiretoria , usuarios: telaUsuarios , regras: telaRegras, bh: telaBh };
+  const telas = { inicio: telaInicio, faturamento: telaFaturamento, xml: telaXml, calendario: telaCalendario, convenios: telaConvenios, pm: telaPm, validador: telaValidador, minha: telaMinha, gestao: telaGestao, producao: telaCoordenacao, coordenacao: telaCoordenacao, diretoria: telaDiretoria , usuarios: telaUsuarios , regras: telaRegras, bh: telaBh, remessa: telaRemessa };
   tentar(telas[aba])();
 }
 
@@ -1922,6 +1923,126 @@ function mudancaPop(e) {
   if (e.target.matches('[data-pop-usar]')) sec.usar = e.target.checked;
   if (e.target.matches('[data-pop-add]') && e.target.value) { const id = Number(e.target.value); if (!sec.ids.includes(id)) sec.ids.push(id); }
   telaPop();
+}
+
+// ---------- Remessa ----------
+// Caixas: arquivo morto. O número vem do sistema (a partir de 2500) e nunca se repete.
+const estadoCaixas = { busca: '' };
+const numCaixa = (n) => String(n).padStart(4, '0');
+const mesCaixa = (m) => m.split('-').reverse().join('-');
+
+const nomesCaixa = (c) => c.convenios.map((x) => x.nome).join(' · ');
+// Muitos convênios: a letra diminui para a etiqueta continuar em uma folha
+const letraConvenios = (n) => (n <= 70 ? '' : n <= 180 ? 'media' : n <= 500 ? 'pequena' : 'minima');
+
+function etiquetaCaixa(c) {
+  const convs = nomesCaixa(c).toUpperCase();
+  const celulas = Array.from({ length: 96 }, (_, i) => c.itens[i] || '');
+  const linhas = Array.from({ length: 16 }, (_, l) => `<tr>${celulas.slice(l * 6, l * 6 + 6).map((x) => `<td${x.length > 11 ? ' class="longo"' : ''}>${esc(x)}</td>`).join('')}</tr>`).join('');
+  return `<div class="etiqueta">
+    <div class="et-topo"><img src="/static/faturamento/logo-faturale.png" alt="Faturale"><b>${esc(c.unidade)}</b><img src="/static/faturamento/logo-opty.png" alt="Opty"></div>
+    <div class="et-linha"><span>SETOR:</span><b>FATURAMENTO</b></div>
+    <div class="et-convenio ${letraConvenios(convs.length)}">${esc(convs)}</div>
+    <div class="et-mes">${mesCaixa(c.competencia)}</div>
+    <table><tbody>${linhas}</tbody></table>
+    <div class="et-linha et-caixa"><span>CAIXA:</span><b>${numCaixa(c.numero)}</b></div></div>`;
+}
+
+async function imprimirEtiqueta(c) {
+  const d = document.createElement('div');
+  d.id = 'area-etiqueta';
+  d.innerHTML = etiquetaCaixa(c);
+  document.body.append(d);
+  await Promise.all($$('img', d).map((i) => i.decode().catch(() => {}))); // sem isto a logo pode sair em branco
+  document.body.classList.add('imprimindo-etiqueta');
+  window.addEventListener('afterprint', () => { document.body.classList.remove('imprimindo-etiqueta'); d.remove(); }, { once: true });
+  window.print();
+}
+
+function verEtiqueta(c) {
+  modal(`<h2>Etiqueta da caixa ${numCaixa(c.numero)}</h2>${etiquetaCaixa(c)}
+    <div class="rodape"><button class="btn btn-claro" data-fechar>Fechar</button><button class="btn btn-primario" data-imprimir-etiqueta>Imprimir</button></div>`,
+  (el) => $('[data-imprimir-etiqueta]', el).addEventListener('click', tentar(() => imprimirEtiqueta(c))));
+}
+
+function formCaixa(c, depois) {
+  let escolhidos = (c?.convenios || []).map((x) => ({ ...x }));
+  modal(`<h2>${c ? `Caixa ${numCaixa(c.numero)}` : 'Nova caixa'}</h2><form>
+    <div class="campo"><label>Convênios na caixa <small class="apagado">(quantos quiser)</small></label><div id="cx-convs"></div><select id="cx-add"></select></div>
+    <div class="grade">
+      <div class="campo"><label>Mês</label><input name="competencia" type="month" required value="${esc(c?.competencia || hoje().slice(0, 7))}"></div>
+      <div class="campo"><label>Unidade</label><input name="unidade" maxlength="20" value="${esc(c?.unidade || 'HOB')}" required></div>
+    </div>
+    <div class="campo"><label>Lotes e protocolos na caixa <small class="apagado">(opcional, até 96)</small></label>
+      <textarea name="itens" rows="6" placeholder="Cole ou digite os números, separados por espaço, vírgula ou linha">${esc((c?.itens || []).join('\n'))}</textarea>
+      <small class="apagado">Só números de lote ou protocolo, sem nome de paciente. Em branco, a etiqueta sai com os quadros vazios para escrever à mão.</small></div>
+    ${c ? '' : '<p class="apagado" style="font-size:13px">O número da caixa é dado pelo sistema ao salvar.</p>'}
+    <div class="rodape"><button type="button" class="btn btn-claro" data-fechar>Voltar</button><button class="btn btn-primario">${c ? 'Salvar' : 'Criar caixa'}</button></div></form>`,
+  (el, fechar) => {
+    const desenhar = () => {
+      $('#cx-convs', el).innerHTML = escolhidos.map((x) => `<span class="pop-conv">${esc(x.nome)} <button type="button" data-cx-tirar="${x.id}" title="Tirar ${esc(x.nome)}">×</button></span>`).join('');
+      $('#cx-add', el).innerHTML = `<option value="">${escolhidos.length ? '+ outro convênio' : 'Escolha o convênio…'}</option>${estado.convenios.filter((x) => x.ativo && !escolhidos.some((y) => y.id === x.id)).map((x) => `<option value="${x.id}">${esc(x.nome)}</option>`).join('')}`;
+    };
+    desenhar();
+    $('#cx-add', el).addEventListener('change', (e) => { const x = estado.convenios.find((y) => y.id === Number(e.target.value)); if (x) { escolhidos.push({ id: x.id, nome: x.nome }); desenhar(); } });
+    $('#cx-convs', el).addEventListener('click', (e) => { const b = e.target.closest('[data-cx-tirar]'); if (b) { escolhidos = escolhidos.filter((x) => x.id !== Number(b.dataset.cxTirar)); desenhar(); } });
+    $('form', el).addEventListener('submit', tentar(async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (!escolhidos.length) throw new Error('Escolha pelo menos um convênio.');
+    const b = $('.btn-primario', f);
+    b.disabled = true;
+    try {
+      const r = await api(c ? `/api/caixas/${c.id}` : '/api/caixas', { method: c ? 'PUT' : 'POST',
+        corpo: { convenioIds: escolhidos.map((x) => x.id), competencia: f.competencia.value, unidade: f.unidade.value, itens: f.itens.value } });
+      fechar();
+      if (r.repetidos.length) avisar(`Atenção: ${r.repetidos.slice(0, 5).map((x) => `${x.item} já está na caixa ${numCaixa(x.caixa)}`).join('; ')}.`, true);
+      else avisar(c ? 'Caixa salva.' : `Caixa ${numCaixa(r.numero)} criada.`);
+      await depois();
+      if (!c) verEtiqueta(r);
+    } finally { b.disabled = false; }
+    }));
+  });
+}
+
+async function telaRemessa() {
+  const s = estadoCaixas;
+  $('#conteudo').innerHTML = `<div class="topo"><div><h1>Remessa</h1><p>Caixas do arquivo: cada caixa recebe um número único e uma etiqueta para imprimir.</p></div>
+      <button class="btn btn-primario" id="cx-nova">Nova caixa</button></div>
+    <div class="subabas"><button class="ativa">Caixas</button></div>
+    <div class="cartao"><div class="campo"><input id="cx-busca" type="search" value="${esc(s.busca)}" placeholder="Buscar por número da caixa, convênio, lote, protocolo ou mês (12-2026)"></div><div id="cx-lista"></div></div>`;
+  let lista = [];
+  let vez = 0;
+  const carregar = async () => {
+    const minha = ++vez;
+    const r = await api(`/api/caixas?busca=${encodeURIComponent(s.busca)}`);
+    const caixa = $('#cx-lista');
+    if (minha !== vez || !caixa) return;
+    lista = r.caixas;
+    caixa.innerHTML = lista.length ? `<div class="tabela-caixa"><table><thead><tr><th>Caixa</th><th>Convênios</th><th>Mês</th><th>Unidade</th><th>Lotes e protocolos</th><th>Criada</th><th></th></tr></thead><tbody>
+      ${lista.map((c) => `<tr data-cx="${c.id}" class="${c.cancelada ? 'cx-cancelada' : ''}"><td><b>${numCaixa(c.numero)}</b>${c.cancelada ? ' <span class="selo devolvido">Cancelada</span>' : ''}</td><td>${esc(nomesCaixa(c))}</td><td>${mesCaixa(c.competencia)}</td><td>${esc(c.unidade)}</td>
+        <td>${c.itens.length ? `<span title="${esc(c.itens.join(', '))}">${c.itens.length} · ${esc(c.itens.slice(0, 3).join(', '))}${c.itens.length > 3 ? '…' : ''}</span>` : '<span class="apagado">em branco</span>'}</td>
+        <td><small>${dataHora(c.criadoEm)}${c.criadoPor ? `<br>${esc(c.criadoPor)}` : ''}</small></td>
+        <td>${c.cancelada ? '' : '<button class="btn btn-primario btn-mini" data-cx-etiqueta>Etiqueta</button> <button class="btn btn-claro btn-mini" data-cx-editar>Editar</button> <button class="btn btn-claro btn-mini" data-cx-cancelar>Cancelar</button>'}</td></tr>`).join('')}</tbody></table></div>
+      ${r.total > lista.length ? `<p class="apagado">Mostrando ${lista.length} de ${r.total}. Use a busca para achar as outras.</p>` : ''}`
+      : `<div class="vazio">${s.busca ? 'Nenhuma caixa encontrada.' : 'Nenhuma caixa ainda. A primeira será a 2500.'}</div>`;
+  };
+  $('#cx-nova').addEventListener('click', () => formCaixa(null, carregar));
+  let espera;
+  $('#cx-busca').addEventListener('input', (e) => { s.busca = e.target.value.trim(); clearTimeout(espera); espera = setTimeout(tentar(carregar), 300); });
+  $('#cx-lista').addEventListener('click', tentar(async (e) => {
+    const b = e.target.closest('button');
+    const c = b && lista.find((x) => x.id === Number(b.closest('[data-cx]')?.dataset.cx));
+    if (!c) return;
+    if (b.hasAttribute('data-cx-etiqueta')) verEtiqueta(c);
+    if (b.hasAttribute('data-cx-editar')) formCaixa(c, carregar);
+    if (b.hasAttribute('data-cx-cancelar')) {
+      if (!confirm(`Cancelar a caixa ${numCaixa(c.numero)}? O número não volta a ser usado e não dá para desfazer.`)) return;
+      await api(`/api/caixas/${c.id}`, { method: 'PUT', corpo: { cancelar: true } });
+      avisar('Caixa cancelada.'); await carregar();
+    }
+  }));
+  await carregar();
 }
 
 // ---------- BH+ (banco de horas) ----------

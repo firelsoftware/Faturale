@@ -2329,6 +2329,120 @@ def pop_passo_imagem(request, pk):
     return servir_arquivo(p.imagem, f'passo-{p.id}')
 
 
+# ---------- Remessa: caixas do arquivo morto ----------
+def caixa_json(c):
+    return {'id': c.id, 'numero': c.numero, 'unidade': c.unidade,
+            'convenios': [{'id': l.convenio_id, 'nome': l.convenio.nome} for l in c.ligacoes.all()],
+            'competencia': c.competencia.strftime('%Y-%m'), 'itens': c.itens.split('\n') if c.itens else [],
+            'cancelada': c.cancelada, 'criadoPor': c.criado_por.nome if c.criado_por else None, 'criadoEm': iso(c.criado_em)}
+
+
+def aplicar_caixa(c, d):
+    """Convênios, competência e lotes/protocolos. O número nunca vem da tela.
+    Devolve os convênios escolhidos (None = não mexer); quem chama grava com gravar_convenios."""
+    from .models import Caixa
+    convs = None
+    if 'convenioIds' in d or not c.pk:
+        ids = d.get('convenioIds')
+        ids = list(dict.fromkeys(int(i) for i in ids if str(i).isdecimal())) if isinstance(ids, list) else []
+        achados = Convenio.objects.in_bulk(ids)
+        if not ids or len(achados) != len(ids):
+            raise ValueError('Escolha pelo menos um convênio.')
+        convs = [achados[i] for i in ids]
+    if 'competencia' in d or not c.competencia:
+        m = re.fullmatch(r'(20\d\d)-(0[1-9]|1[0-2])', str(d.get('competencia') or ''))
+        if not m:
+            raise ValueError('Informe o mês e o ano.')
+        c.competencia = date(int(m[1]), int(m[2]), 1)
+    if 'unidade' in d:
+        c.unidade = str(d['unidade'] or '').strip().upper()[:20] or 'HOB'
+    if 'itens' in d:
+        itens = list(dict.fromkeys(x for x in re.split(r'[\s,;]+', str(d['itens'] or '')) if x))
+        for x in itens:  # só número de lote ou protocolo: nome de paciente não entra na etiqueta
+            if not re.fullmatch(r'[\w./-]{1,20}', x) or not re.search(r'\d', x):
+                raise ValueError(f'"{x[:30]}" não parece número de lote ou protocolo. Não coloque nome de paciente.')
+        if len(itens) > Caixa.MAX_ITENS:
+            raise ValueError(f'A etiqueta tem {Caixa.MAX_ITENS} espaços e você colocou {len(itens)}. Use mais uma caixa.')
+        c.itens = '\n'.join(itens)
+    return convs
+
+
+def gravar_convenios(c, convs):
+    from .models import CaixaConvenio
+    if convs is None:
+        return
+    c.ligacoes.all().delete()
+    CaixaConvenio.objects.bulk_create([CaixaConvenio(caixa=c, convenio=v) for v in convs])
+
+
+def itens_em_outras_caixas(c):
+    """Avisa (sem bloquear) quando o lote ou protocolo já está em outra caixa."""
+    from .models import Caixa
+    meus = set(c.itens.split('\n')) if c.itens else set()
+    if not meus:
+        return []
+    return [{'item': i, 'caixa': n} for n, t in Caixa.objects.filter(cancelada=False).exclude(pk=c.pk).exclude(itens='')
+            .values_list('numero', 'itens') for i in t.split('\n') if i in meus][:20]
+
+
+@api('remessa', ('GET', 'POST'))
+def caixas(request):
+    from django.db.models import Max
+    from .models import Caixa, CaixaConvenio
+    if request.method == 'GET':
+        qs = Caixa.objects.select_related('criado_por').prefetch_related('ligacoes__convenio')
+        busca = request.GET.get('busca', '').strip()[:60]
+        if busca:
+            filtro = Q(pk__in=CaixaConvenio.objects.filter(convenio__nome__icontains=busca).values('caixa')) | Q(itens__icontains=busca)
+            if busca.isdecimal() and len(busca) <= 9:
+                filtro |= Q(numero=int(busca))
+            m = re.fullmatch(r'(0?[1-9]|1[0-2])[-/](20\d\d)', busca)
+            if m:
+                filtro |= Q(competencia=date(int(m[2]), int(m[1]), 1))
+            qs = qs.filter(filtro)
+        return JsonResponse({'caixas': [caixa_json(c) for c in qs[:200]], 'total': qs.count()})
+    c = Caixa(criado_por=request.user, atualizado_por=request.user)
+    try:
+        convs = aplicar_caixa(c, request.dados)
+    except ValueError as e:
+        return erro(str(e))
+    for _ in range(8):  # duas pessoas ao mesmo tempo: o banco recusa o número repetido e tenta o seguinte
+        ultimo = Caixa.objects.aggregate(n=Max('numero'))['n']
+        c.numero = max((ultimo or 0) + 1, Caixa.PRIMEIRO_NUMERO)
+        try:
+            with transaction.atomic():
+                c.save(force_insert=True)
+                gravar_convenios(c, convs)
+            break
+        except IntegrityError:
+            c.pk = None
+    else:
+        return erro('Muita gente criando caixa agora. Tente de novo.', 409)
+    return JsonResponse({**caixa_json(c), 'repetidos': itens_em_outras_caixas(c)}, status=201)
+
+
+@api('remessa', ('PUT',))
+def caixa(request, pk):
+    from .models import Caixa
+    d = request.dados
+    with transaction.atomic():
+        c = Caixa.objects.select_for_update().filter(pk=pk).first()
+        if not c:
+            return erro('Caixa não encontrada.', 404)
+        if c.cancelada:
+            return erro('Esta caixa foi cancelada e não muda mais.')
+        if d.get('cancelar') is True:
+            c.cancelada = True
+        else:
+            try:
+                gravar_convenios(c, aplicar_caixa(c, d))
+            except ValueError as e:
+                return erro(str(e))
+        c.atualizado_por = request.user
+        c.save()
+    return JsonResponse({**caixa_json(c), 'repetidos': [] if c.cancelada else itens_em_outras_caixas(c)})
+
+
 # ---------- BH+ (banco de horas) ----------
 # A pessoa pede "dia X, das 18:00 às 21:00" (já combinado com a coordenação). Quem aprova: a coordenação (a coordenação
 # não aprova o próprio pedido: esse vai para a diretoria). Em teste (BH_TESTE), quem testa aprova.

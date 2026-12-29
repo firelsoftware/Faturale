@@ -912,3 +912,46 @@ p.pt-pendente { display: block; padding: 8px 10px; font-size: 13.5px; }
 .regra-conferencia summary { cursor: pointer; color: var(--azul); font-weight: 600; }
 .pacotes-previa { max-height: 55vh; overflow: auto; margin: 10px 0; }
 .pacotes-previa select { max-width: 220px; }
+
+/* ---------- Remessa: caixas e etiqueta ---------- */
+.cx-cancelada td { opacity: .6; }
+.etiqueta { border: 1.5px solid #000; background: #fff; color: #000; font-family: Calibri, Arial, sans-serif; }
+.etiqueta > * + * { border-top: 1.5px solid #000; }
+.et-topo { display: grid; grid-template-columns: 1fr 1.2fr 1fr; align-items: center; padding: 12px 14px; }
+.et-topo b { font-size: 46px; line-height: 1; text-align: center; }
+.et-topo img { width: 100%; max-width: 130px; max-height: 60px; object-fit: contain; }
+.et-topo img:last-child { justify-self: end; }
+.et-linha { display: grid; grid-template-columns: 1fr 5fr; align-items: stretch; }
+.et-linha span { font-weight: 700; font-size: 17px; padding: 6px 8px; border-right: 1.5px solid #000; display: flex; align-items: center; }
+.et-linha b { font-size: 24px; text-align: center; padding: 4px; }
+.et-convenio { text-align: center; font-weight: 700; font-size: 20px; padding: 6px; }
+.et-convenio.media { font-size: 15px; } .et-convenio.pequena { font-size: 11px; } .et-convenio.minima { font-size: 8px; padding: 3px; }
+.et-mes { text-align: center; font-size: 24px; padding: 4px; }
+.etiqueta table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.etiqueta table td { border: 1px solid #000; height: 24px; padding: 0 2px; text-align: center; font-size: 15px; font-weight: 700; line-height: 1.1; overflow-wrap: anywhere; color: #000; background: #fff; }
+.etiqueta table td.longo { font-size: 8px; }
+.etiqueta table tr:first-child td { border-top: 0; }
+.etiqueta table tr:last-child td { border-bottom: 0; }
+.etiqueta table td:first-child { border-left: 0; }
+.etiqueta table td:last-child { border-right: 0; }
+.et-linha.et-caixa b { font-size: 52px; line-height: 1.1; font-weight: 400; }
+#area-etiqueta { display: none; }
+@media print {
+  .imprimindo-etiqueta > * { display: none !important; }
+  .imprimindo-etiqueta > #area-etiqueta { display: block !important; }
+  .imprimindo-etiqueta { background: #fff; margin: 0; }
+  #area-etiqueta .etiqueta { width: 100%; max-width: 186mm; margin: 0 auto; break-inside: avoid; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  #area-etiqueta .et-topo { padding: 5mm 6mm; }
+  #area-etiqueta .et-topo b { font-size: 54pt; }
+  #area-etiqueta .et-topo img { max-width: 44mm; max-height: 20mm; }
+  #area-etiqueta .et-linha span { font-size: 16pt; }
+  #area-etiqueta .et-linha b { font-size: 26pt; }
+  #area-etiqueta .et-convenio { font-size: 22pt; }
+  #area-etiqueta .et-convenio.media { font-size: 15pt; }
+  #area-etiqueta .et-convenio.pequena { font-size: 11pt; }
+  #area-etiqueta .et-convenio.minima { font-size: 7.5pt; line-height: 1.15; }
+  #area-etiqueta .et-mes { font-size: 26pt; }
+  #area-etiqueta table td { height: 8.5mm; font-size: 15pt; }
+  #area-etiqueta table td.longo { font-size: 7.5pt; }
+  #area-etiqueta .et-linha.et-caixa b { font-size: 64pt; }
+}

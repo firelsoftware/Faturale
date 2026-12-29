@@ -45,12 +45,12 @@ class Usuario(AbstractUser):
 
     # Abas que cada perfil enxerga. A diretoria vê tudo.
     ABAS = {
-        'faturista': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'validador'],
-        'supervisora': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'validador', 'gestao', 'producao'],
-        'coordenadora': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'validador', 'gestao', 'producao', 'coordenacao'],
-        'diretor': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'validador', 'gestao', 'producao', 'coordenacao', 'diretoria'],
+        'faturista': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'remessa', 'regras', 'pm', 'validador'],
+        'supervisora': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'remessa', 'regras', 'pm', 'validador', 'gestao', 'producao'],
+        'coordenadora': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'remessa', 'regras', 'pm', 'validador', 'gestao', 'producao', 'coordenacao'],
+        'diretor': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'remessa', 'regras', 'pm', 'validador', 'gestao', 'producao', 'coordenacao', 'diretoria'],
         # TI: as abas da faturista + Usuários. NÃO vê a produção da equipe (TI também fatura: conflito de interesse)
-        'ti': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'regras', 'pm', 'validador', 'usuarios'],
+        'ti': ['inicio', 'faturamento', 'xml', 'minha', 'calendario', 'convenios', 'remessa', 'regras', 'pm', 'validador', 'usuarios'],
     }
 
     @property
@@ -421,6 +421,45 @@ class PopPasso(models.Model):
         ordering = ['ordem', 'id']
         verbose_name = 'passo do POP'
         verbose_name_plural = 'passos do POP'
+
+
+class Caixa(models.Model):
+    """Remessa: caixa do arquivo morto. O número é dado pelo sistema, começa em 2500 e nunca se repete:
+    caixa não se apaga, só se cancela, e a cancelada continua dona do número."""
+    PRIMEIRO_NUMERO = 2500
+    MAX_ITENS = 96  # a etiqueta tem 6 colunas x 16 linhas
+
+    numero = models.PositiveIntegerField('número', unique=True, editable=False)
+    unidade = models.CharField(max_length=20, default='HOB')
+    convenios = models.ManyToManyField(Convenio, through='CaixaConvenio', related_name='caixas')
+    competencia = models.DateField('competência')  # sempre dia 1
+    itens = models.TextField('lotes e protocolos', blank=True)  # um por linha
+    cancelada = models.BooleanField(default=False)
+    criado_por = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')
+    criado_em = models.DateTimeField(default=timezone.now)
+    atualizado_por = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-numero']
+        verbose_name = 'caixa do arquivo'
+        verbose_name_plural = 'caixas do arquivo'
+
+    def delete(self, *args, **kwargs):
+        raise ValueError('Caixa não se apaga: cancele. O número não pode ser usado de novo.')
+
+    def __str__(self):
+        return f'Caixa {self.numero:04d}'
+
+
+class CaixaConvenio(models.Model):
+    """Convênios que estão na caixa, na ordem em que foram escolhidos. PROTECT: convênio com caixa não se exclui."""
+    caixa = models.ForeignKey(Caixa, models.CASCADE, related_name='ligacoes')
+    convenio = models.ForeignKey(Convenio, models.PROTECT, related_name='+')
+
+    class Meta:
+        ordering = ['id']
+        constraints = [models.UniqueConstraint(fields=['caixa', 'convenio'], name='caixa_convenio_unico')]
 
 
 class LancamentoHora(models.Model):

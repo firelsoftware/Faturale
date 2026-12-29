@@ -73,6 +73,8 @@ urlpatterns = [
     path('api/relatorios/equipe', v.producao_equipe),
     path('api/relatorios/csv', v.relatorio_csv),
     path('api/diretoria/painel', v.painel),
+    path('api/caixas', v.caixas),
+    path('api/caixas/<int:pk>', v.caixa),
     path('api/bh', v.bh),
     path('api/bh/conferir', v.bh_conferir),
     path('api/bh/<int:id>/decidir', v.bh_decidir),
