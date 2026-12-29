@@ -1965,49 +1965,126 @@ function verEtiqueta(c) {
   (el) => $('[data-imprimir-etiqueta]', el).addEventListener('click', tentar(() => imprimirEtiqueta(c))));
 }
 
-function formCaixa(c, depois) {
-  let escolhidos = (c?.convenios || []).map((x) => ({ ...x }));
-  modal(`<h2>${c ? `Caixa ${numCaixa(c.numero)}` : 'Nova caixa'}</h2><form>
+// A caixa aberta fica no login de quem abriu. Ao sair: "segurar" = continua com a pessoa; senão é liberada.
+const acaoCaixa = (c, acao, dados = {}) => api(`/api/caixas/${c.id}`, { method: 'PUT', corpo: { acao, ...dados } });
+
+function formCaixa(inicial, depois) {
+  let c = inicial;
+  let escolhidos = c.convenios.map((x) => ({ ...x }));
+  let mudou = false;
+  modal(`<h2>Caixa <span id="cx-num">${numCaixa(c.numero)}</span> <span class="selo conferido">com você</span></h2><form>
+    <div class="cx-segurar"><b>Segurar caixa?</b>
+      <label><input type="radio" name="segurar" value="1" ${c.segurar ? 'checked' : ''}> Sim</label><label><input type="radio" name="segurar" value="" ${c.segurar ? '' : 'checked'}> Não</label>
+      <small class="apagado" id="cx-ajuda"></small></div>
     <div class="campo"><label>Convênios na caixa <small class="apagado">(quantos quiser)</small></label><div id="cx-convs"></div><select id="cx-add"></select></div>
     <div class="grade">
-      <div class="campo"><label>Mês</label><input name="competencia" type="month" required value="${esc(c?.competencia || hoje().slice(0, 7))}"></div>
-      <div class="campo"><label>Unidade</label><input name="unidade" maxlength="20" value="${esc(c?.unidade || 'HOB')}" required></div>
+      <div class="campo"><label>Mês</label><input name="competencia" type="month" required value="${esc(c.competencia)}"></div>
+      <div class="campo"><label>Unidade</label><input name="unidade" maxlength="20" value="${esc(c.unidade)}" required></div>
     </div>
     <div class="campo"><label>Lotes e protocolos na caixa <small class="apagado">(opcional, até 96)</small></label>
-      <textarea name="itens" rows="6" placeholder="Cole ou digite os números, separados por espaço, vírgula ou linha">${esc((c?.itens || []).join('\n'))}</textarea>
+      <textarea name="itens" rows="6" placeholder="Cole ou digite os números, separados por espaço, vírgula ou linha">${esc(c.itens.join('\n'))}</textarea>
       <small class="apagado">Só números de lote ou protocolo, sem nome de paciente. Em branco, a etiqueta sai com os quadros vazios para escrever à mão.</small></div>
-    ${c ? '' : '<p class="apagado" style="font-size:13px">O número da caixa é dado pelo sistema ao salvar.</p>'}
-    <div class="rodape"><button type="button" class="btn btn-claro" data-fechar>Voltar</button><button class="btn btn-primario">${c ? 'Salvar' : 'Criar caixa'}</button></div></form>`,
+    <div class="rodape"><button type="button" class="btn btn-claro" id="cx-sair">Sair</button><button class="btn btn-primario">${c.aberta ? 'Finalizar caixa' : 'Salvar'}</button></div></form>`,
   (el, fechar) => {
+    const f = $('form', el);
+    const segura = () => f.segurar.value === '1';
+    const dados = () => ({ convenioIds: escolhidos.map((x) => x.id), competencia: f.competencia.value, unidade: f.unidade.value, itens: f.itens.value });
+    const ajuda = () => {
+      $('#cx-ajuda', el).textContent = segura() ? 'Ao sair, ela continua com você, com o que já preencheu, até finalizar.' : 'Ao sair, ela é liberada para outra pessoa.';
+      $('#cx-sair', el).textContent = segura() ? 'Guardar e sair' : 'Sair e liberar';
+    };
     const desenhar = () => {
       $('#cx-convs', el).innerHTML = escolhidos.map((x) => `<span class="pop-conv">${esc(x.nome)} <button type="button" data-cx-tirar="${x.id}" title="Tirar ${esc(x.nome)}">×</button></span>`).join('');
       $('#cx-add', el).innerHTML = `<option value="">${escolhidos.length ? '+ outro convênio' : 'Escolha o convênio…'}</option>${estado.convenios.filter((x) => x.ativo && !escolhidos.some((y) => y.id === x.id)).map((x) => `<option value="${x.id}">${esc(x.nome)}</option>`).join('')}`;
     };
+    // Ficou parada demais e foi liberada: abre outro número e leva os dados
+    const enviar = async (acao, extra = {}) => {
+      let r = await acaoCaixa(c, acao, { ...dados(), ...extra });
+      if (r.perdida) {
+        const velho = c.numero;
+        c = await api('/api/caixas', { method: 'POST', corpo: {} });
+        $('#cx-num', el).textContent = numCaixa(c.numero);
+        r = await acaoCaixa(c, acao, { ...dados(), ...extra });
+        if (c.numero !== velho) avisar(`A caixa ${numCaixa(velho)} foi liberada por ficar parada. Seus dados foram para a ${numCaixa(c.numero)}.`, true);
+      }
+      return r;
+    };
+    // Um envio por vez, para um não passar na frente do outro
+    let fila = Promise.resolve();
+    const naVez = (fn) => { const p = fila.then(fn); fila = p.catch(() => {}); return p; };
+    let espera;
+    const guardar = () => naVez(async () => { mudou = false; try { await enviar('guardar', { segurar: segura() }); } catch (e) { mudou = true; throw e; } });
+    const aoMudar = () => { mudou = true; clearTimeout(espera); if (segura()) espera = setTimeout(() => { if (el.isConnected) guardar().catch(() => {}); }, 1500); };
+    const sinal = setInterval(() => { if (el.isConnected) naVez(() => acaoCaixa(c, 'manter')).catch(() => {}); }, 60000);
+    // Fechou a aba ou o navegador
+    const aoFechar = () => fetch(`/api/caixas/${c.id}`, { method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-CSRFToken': cookie('csrftoken') || '' },
+      body: JSON.stringify(segura() ? { acao: 'guardar', segurar: true, ...dados() } : { acao: 'soltar' }) }).catch(() => {});
+    window.addEventListener('pagehide', aoFechar);
+    const encerrar = () => { clearTimeout(espera); clearInterval(sinal); window.removeEventListener('pagehide', aoFechar); fechar(); };
+    let saindo = false;
+    const sair = tentar(async () => {
+      if (saindo) return;
+      if (!segura() && mudou && !confirm(c.aberta ? `Liberar a caixa ${numCaixa(c.numero)}? O que você preencheu se perde. Para guardar, marque "Segurar caixa: Sim".` : 'Sair sem salvar o que você mudou?')) return;
+      saindo = true;
+      clearTimeout(espera);
+      try {
+        if (segura()) await guardar(); else await naVez(() => acaoCaixa(c, 'soltar'));
+        encerrar();
+        avisar(segura() ? `Caixa ${numCaixa(c.numero)} segurada com você.` : `Caixa ${numCaixa(c.numero)} liberada.`);
+        await depois();
+      } finally { saindo = false; }
+    });
+    ajuda();
     desenhar();
-    $('#cx-add', el).addEventListener('change', (e) => { const x = estado.convenios.find((y) => y.id === Number(e.target.value)); if (x) { escolhidos.push({ id: x.id, nome: x.nome }); desenhar(); } });
-    $('#cx-convs', el).addEventListener('click', (e) => { const b = e.target.closest('[data-cx-tirar]'); if (b) { escolhidos = escolhidos.filter((x) => x.id !== Number(b.dataset.cxTirar)); desenhar(); } });
-    $('form', el).addEventListener('submit', tentar(async (e) => {
-    e.preventDefault();
-    const f = e.target;
-    if (!escolhidos.length) throw new Error('Escolha pelo menos um convênio.');
-    const b = $('.btn-primario', f);
-    b.disabled = true;
-    try {
-      const r = await api(c ? `/api/caixas/${c.id}` : '/api/caixas', { method: c ? 'PUT' : 'POST',
-        corpo: { convenioIds: escolhidos.map((x) => x.id), competencia: f.competencia.value, unidade: f.unidade.value, itens: f.itens.value } });
-      fechar();
-      if (r.repetidos.length) avisar(`Atenção: ${r.repetidos.slice(0, 5).map((x) => `${x.item} já está na caixa ${numCaixa(x.caixa)}`).join('; ')}.`, true);
-      else avisar(c ? 'Caixa salva.' : `Caixa ${numCaixa(r.numero)} criada.`);
-      await depois();
-      if (!c) verEtiqueta(r);
-    } finally { b.disabled = false; }
+    el.addEventListener('mousedown', (e) => { if (e.target === el) { e.stopImmediatePropagation(); sair(); } }, true); // clicar fora = sair
+    $('#cx-sair', el).addEventListener('click', sair);
+    f.addEventListener('input', (e) => { if (e.target.name !== 'segurar' && e.target.id !== 'cx-add') aoMudar(); });
+    $$('[name=segurar]', f).forEach((r) => r.addEventListener('change', tentar(async () => {
+      ajuda();
+      clearTimeout(espera);
+      if (segura()) { await guardar(); avisar(`Caixa ${numCaixa(c.numero)} segurada com você.`); } else { mudou = true; await naVez(() => enviar('guardar', { segurar: false })); }
+    })));
+    $('#cx-add', el).addEventListener('change', (e) => { const x = estado.convenios.find((y) => y.id === Number(e.target.value)); if (x) { escolhidos.push({ id: x.id, nome: x.nome }); desenhar(); aoMudar(); } });
+    $('#cx-convs', el).addEventListener('click', (e) => { const b = e.target.closest('[data-cx-tirar]'); if (b) { escolhidos = escolhidos.filter((x) => x.id !== Number(b.dataset.cxTirar)); desenhar(); aoMudar(); } });
+    f.addEventListener('submit', tentar(async (e) => {
+      e.preventDefault();
+      if (!escolhidos.length) throw new Error('Escolha pelo menos um convênio.');
+      const b = $('.btn-primario', f);
+      const nova = c.aberta;
+      b.disabled = true;
+      clearTimeout(espera);
+      try {
+        const r = await naVez(() => enviar('finalizar'));
+        encerrar();
+        if (r.repetidos.length) avisar(`Atenção: ${r.repetidos.slice(0, 5).map((x) => `${x.item} já está na caixa ${numCaixa(x.caixa)}`).join('; ')}.`, true);
+        else avisar(nova ? `Caixa ${numCaixa(r.numero)} finalizada.` : 'Caixa salva.');
+        await depois();
+        if (nova) verEtiqueta(r);
+      } finally { b.disabled = false; }
     }));
   });
 }
 
+function situacaoCaixa(c) {
+  if (c.cancelada) return '<span class="selo devolvido">Cancelada</span>';
+  if (c.minha) return `<span class="selo conferido">Com você${c.segurar ? ' · segurada' : ''}</span>`;
+  if (c.dono) return `<span class="selo xml-pendente">Com ${esc(c.dono)}</span>`;
+  return '';
+}
+
+function botoesCaixa(c) {
+  if (c.cancelada) return '';
+  const b = [];
+  if (c.minha) b.push('<button class="btn btn-primario btn-mini" data-cx-editar>Continuar</button>', '<button class="btn btn-claro btn-mini" data-cx-soltar>Liberar</button>');
+  if (!c.aberta) b.push('<button class="btn btn-claro btn-mini" data-cx-etiqueta>Etiqueta</button>');
+  if (!c.dono) b.push('<button class="btn btn-claro btn-mini" data-cx-editar>Editar</button>', '<button class="btn btn-claro btn-mini" data-cx-cancelar>Cancelar</button>');
+  if (c.podeAssumir) b.push('<button class="btn btn-claro btn-mini" data-cx-assumir>Assumir</button>');
+  return b.join(' ');
+}
+
 async function telaRemessa() {
   const s = estadoCaixas;
-  $('#conteudo').innerHTML = `<div class="topo"><div><h1>Remessa</h1><p>Caixas do arquivo: cada caixa recebe um número único e uma etiqueta para imprimir.</p></div>
+  $('#conteudo').innerHTML = `<div class="topo"><div><h1>Remessa</h1><p>Caixas do arquivo: ao abrir, a caixa recebe um número único e fica no seu login até você finalizar ou liberar.</p></div>
       <button class="btn btn-primario" id="cx-nova">Nova caixa</button></div>
     <div class="subabas"><button class="ativa">Caixas</button></div>
     <div class="cartao"><div class="campo"><input id="cx-busca" type="search" value="${esc(s.busca)}" placeholder="Buscar por número da caixa, convênio, lote, protocolo ou mês (12-2026)"></div><div id="cx-lista"></div></div>`;
@@ -2020,14 +2097,18 @@ async function telaRemessa() {
     if (minha !== vez || !caixa) return;
     lista = r.caixas;
     caixa.innerHTML = lista.length ? `<div class="tabela-caixa"><table><thead><tr><th>Caixa</th><th>Convênios</th><th>Mês</th><th>Unidade</th><th>Lotes e protocolos</th><th>Criada</th><th></th></tr></thead><tbody>
-      ${lista.map((c) => `<tr data-cx="${c.id}" class="${c.cancelada ? 'cx-cancelada' : ''}"><td><b>${numCaixa(c.numero)}</b>${c.cancelada ? ' <span class="selo devolvido">Cancelada</span>' : ''}</td><td>${esc(nomesCaixa(c))}</td><td>${mesCaixa(c.competencia)}</td><td>${esc(c.unidade)}</td>
+      ${lista.map((c) => `<tr data-cx="${c.id}" class="${c.cancelada ? 'cx-cancelada' : ''}"><td><b>${numCaixa(c.numero)}</b> ${situacaoCaixa(c)}</td><td>${esc(nomesCaixa(c)) || '<span class="apagado">em preenchimento</span>'}</td><td>${mesCaixa(c.competencia)}</td><td>${esc(c.unidade)}</td>
         <td>${c.itens.length ? `<span title="${esc(c.itens.join(', '))}">${c.itens.length} · ${esc(c.itens.slice(0, 3).join(', '))}${c.itens.length > 3 ? '…' : ''}</span>` : '<span class="apagado">em branco</span>'}</td>
         <td><small>${dataHora(c.criadoEm)}${c.criadoPor ? `<br>${esc(c.criadoPor)}` : ''}</small></td>
-        <td>${c.cancelada ? '' : '<button class="btn btn-primario btn-mini" data-cx-etiqueta>Etiqueta</button> <button class="btn btn-claro btn-mini" data-cx-editar>Editar</button> <button class="btn btn-claro btn-mini" data-cx-cancelar>Cancelar</button>'}</td></tr>`).join('')}</tbody></table></div>
+        <td>${botoesCaixa(c)}</td></tr>`).join('')}</tbody></table></div>
       ${r.total > lista.length ? `<p class="apagado">Mostrando ${lista.length} de ${r.total}. Use a busca para achar as outras.</p>` : ''}`
       : `<div class="vazio">${s.busca ? 'Nenhuma caixa encontrada.' : 'Nenhuma caixa ainda. A primeira será a 2500.'}</div>`;
   };
-  $('#cx-nova').addEventListener('click', () => formCaixa(null, carregar));
+  $('#cx-nova').addEventListener('click', tentar(async () => {
+    const b = $('#cx-nova');
+    b.disabled = true;
+    try { formCaixa(await api('/api/caixas', { method: 'POST', corpo: {} }), carregar); } finally { b.disabled = false; }
+  }));
   let espera;
   $('#cx-busca').addEventListener('input', (e) => { s.busca = e.target.value.trim(); clearTimeout(espera); espera = setTimeout(tentar(carregar), 300); });
   $('#cx-lista').addEventListener('click', tentar(async (e) => {
@@ -2035,10 +2116,17 @@ async function telaRemessa() {
     const c = b && lista.find((x) => x.id === Number(b.closest('[data-cx]')?.dataset.cx));
     if (!c) return;
     if (b.hasAttribute('data-cx-etiqueta')) verEtiqueta(c);
-    if (b.hasAttribute('data-cx-editar')) formCaixa(c, carregar);
+    try {
+      if (b.hasAttribute('data-cx-editar')) formCaixa(await acaoCaixa(c, 'abrir'), carregar);
+      if (b.hasAttribute('data-cx-assumir') && confirm(`A caixa ${numCaixa(c.numero)} está com ${c.dono}. Assumir para você? Os dados dela continuam.`)) formCaixa(await acaoCaixa(c, 'assumir'), carregar);
+    } catch (e2) { await carregar(); throw e2; }
+    if (b.hasAttribute('data-cx-soltar')) {
+      if (c.aberta && (c.convenios.length || c.itens.length) && !confirm(`Liberar a caixa ${numCaixa(c.numero)}? O que você preencheu se perde.`)) return;
+      await acaoCaixa(c, 'soltar'); avisar(`Caixa ${numCaixa(c.numero)} liberada.`); await carregar();
+    }
     if (b.hasAttribute('data-cx-cancelar')) {
       if (!confirm(`Cancelar a caixa ${numCaixa(c.numero)}? O número não volta a ser usado e não dá para desfazer.`)) return;
-      await api(`/api/caixas/${c.id}`, { method: 'PUT', corpo: { cancelar: true } });
+      await acaoCaixa(c, 'cancelar');
       avisar('Caixa cancelada.'); await carregar();
     }
   }));

@@ -2330,14 +2330,18 @@ def pop_passo_imagem(request, pk):
 
 
 # ---------- Remessa: caixas do arquivo morto ----------
-def caixa_json(c):
+CAIXA_MINUTOS = 30  # sem sinal da tela por esse tempo (computador desligado, por exemplo), a não segurada é liberada
+
+
+def caixa_json(c, u):
     return {'id': c.id, 'numero': c.numero, 'unidade': c.unidade,
             'convenios': [{'id': l.convenio_id, 'nome': l.convenio.nome} for l in c.ligacoes.all()],
             'competencia': c.competencia.strftime('%Y-%m'), 'itens': c.itens.split('\n') if c.itens else [],
-            'cancelada': c.cancelada, 'criadoPor': c.criado_por.nome if c.criado_por else None, 'criadoEm': iso(c.criado_em)}
+            'cancelada': c.cancelada, 'aberta': c.aberta, 'segurar': c.segurar, 'minha': bool(c.dono_id) and c.dono_id == u.id,
+            'dono': c.dono.nome if c.dono else None, 'podeAssumir': bool(c.dono_id) and c.dono_id != u.id and u.pode('usuarios'), 'criadoPor': c.criado_por.nome if c.criado_por else None, 'criadoEm': iso(c.criado_em)}
 
 
-def aplicar_caixa(c, d):
+def aplicar_caixa(c, d, rascunho=False):
     """Convênios, competência e lotes/protocolos. O número nunca vem da tela.
     Devolve os convênios escolhidos (None = não mexer); quem chama grava com gravar_convenios."""
     from .models import Caixa
@@ -2346,7 +2350,7 @@ def aplicar_caixa(c, d):
         ids = d.get('convenioIds')
         ids = list(dict.fromkeys(int(i) for i in ids if str(i).isdecimal())) if isinstance(ids, list) else []
         achados = Convenio.objects.in_bulk(ids)
-        if not ids or len(achados) != len(ids):
+        if (not ids and not rascunho) or len(achados) != len(ids):
             raise ValueError('Escolha pelo menos um convênio.')
         convs = [achados[i] for i in ids]
     if 'competencia' in d or not c.competencia:
@@ -2385,12 +2389,32 @@ def itens_em_outras_caixas(c):
             .values_list('numero', 'itens') for i in t.split('\n') if i in meus][:20]
 
 
+def liberar_caixas_paradas():
+    """Não segurada e sem sinal da tela: a que não foi finalizada some (o número volta), a finalizada só fica livre."""
+    from .models import Caixa
+    paradas = Caixa.objects.filter(dono__isnull=False, segurar=False, atualizado_em__lt=timezone.now() - timedelta(minutes=CAIXA_MINUTOS))
+    paradas.filter(aberta=True).delete()
+    paradas.filter(aberta=False).update(dono=None)
+
+
+def proximo_numero_caixa():
+    """O menor número livre a partir de 2500. Só fica livre o que nunca foi finalizado."""
+    from .models import Caixa
+    usados = set(Caixa.objects.values_list('numero', flat=True))
+    n = Caixa.PRIMEIRO_NUMERO
+    while n in usados:
+        n += 1
+    return n
+
+
 @api('remessa', ('GET', 'POST'))
 def caixas(request):
-    from django.db.models import Max
+    """GET = lista; POST = abre uma caixa nova, já com número e no login de quem abriu."""
     from .models import Caixa, CaixaConvenio
+    u = request.user
+    liberar_caixas_paradas()
     if request.method == 'GET':
-        qs = Caixa.objects.select_related('criado_por').prefetch_related('ligacoes__convenio')
+        qs = Caixa.objects.select_related('criado_por', 'dono').prefetch_related('ligacoes__convenio')
         busca = request.GET.get('busca', '').strip()[:60]
         if busca:
             filtro = Q(pk__in=CaixaConvenio.objects.filter(convenio__nome__icontains=busca).values('caixa')) | Q(itens__icontains=busca)
@@ -2400,47 +2424,72 @@ def caixas(request):
             if m:
                 filtro |= Q(competencia=date(int(m[2]), int(m[1]), 1))
             qs = qs.filter(filtro)
-        return JsonResponse({'caixas': [caixa_json(c) for c in qs[:200]], 'total': qs.count()})
-    c = Caixa(criado_por=request.user, atualizado_por=request.user)
-    try:
-        convs = aplicar_caixa(c, request.dados)
-    except ValueError as e:
-        return erro(str(e))
+        minhas = [] if busca else list(qs.filter(dono=u))
+        return JsonResponse({'caixas': [caixa_json(c, u) for c in minhas + [c for c in qs[:200] if c not in minhas]], 'total': qs.count()})
+    c = Caixa(criado_por=u, atualizado_por=u, dono=u, aberta=True, competencia=timezone.localdate().replace(day=1))
     for _ in range(8):  # duas pessoas ao mesmo tempo: o banco recusa o número repetido e tenta o seguinte
-        ultimo = Caixa.objects.aggregate(n=Max('numero'))['n']
-        c.numero = max((ultimo or 0) + 1, Caixa.PRIMEIRO_NUMERO)
+        c.numero = proximo_numero_caixa()
         try:
             with transaction.atomic():
                 c.save(force_insert=True)
-                gravar_convenios(c, convs)
             break
         except IntegrityError:
             c.pk = None
     else:
-        return erro('Muita gente criando caixa agora. Tente de novo.', 409)
-    return JsonResponse({**caixa_json(c), 'repetidos': itens_em_outras_caixas(c)}, status=201)
+        return erro('Muita gente abrindo caixa agora. Tente de novo.', 409)
+    return JsonResponse(caixa_json(c, u), status=201)
 
 
 @api('remessa', ('PUT',))
 def caixa(request, pk):
+    """acao: abrir (pegar para mim), manter (sinal da tela), guardar, finalizar, soltar, assumir (gestão e TI), cancelar."""
     from .models import Caixa
-    d = request.dados
+    d, u = request.dados, request.user
+    acao = d.get('acao')
+    if acao not in ('abrir', 'manter', 'guardar', 'finalizar', 'soltar', 'assumir', 'cancelar'):
+        return erro('Ação inválida.')
+    if acao != 'manter':
+        liberar_caixas_paradas()
     with transaction.atomic():
         c = Caixa.objects.select_for_update().filter(pk=pk).first()
-        if not c:
-            return erro('Caixa não encontrada.', 404)
+        if not c:  # foi liberada por ficar parada: a tela leva os dados para outro número
+            return JsonResponse({'perdida': True}) if acao in ('manter', 'guardar', 'finalizar', 'soltar') else erro('Essa caixa foi liberada. Atualize a lista.', 404)
         if c.cancelada:
             return erro('Esta caixa foi cancelada e não muda mais.')
-        if d.get('cancelar') is True:
-            c.cancelada = True
+        if acao == 'assumir':
+            if not u.pode('usuarios'):
+                return erro('Só gestão e TI assumem a caixa de outra pessoa.', 403)
+        elif c.dono_id and c.dono_id != u.id:
+            return erro(f'A caixa {c.numero} está com {c.dono.nome}.', 409)
+        repetidos = []
+        if acao == 'soltar':
+            if c.aberta:
+                c.delete()
+                return JsonResponse({'ok': True, 'liberada': True})
+            c.dono, c.segurar = None, False
+        elif acao == 'cancelar':
+            if c.aberta:
+                return erro('Esta caixa ainda não foi finalizada: é só liberar.')
+            c.cancelada, c.dono, c.segurar = True, None, False
         else:
-            try:
-                gravar_convenios(c, aplicar_caixa(c, d))
-            except ValueError as e:
-                return erro(str(e))
-        c.atualizado_por = request.user
+            c.dono = u
+            if acao in ('guardar', 'finalizar'):
+                try:
+                    gravar_convenios(c, aplicar_caixa(c, d, rascunho=c.aberta and acao == 'guardar'))
+                    if acao == 'finalizar' and not c.ligacoes.exists():
+                        raise ValueError('Escolha pelo menos um convênio.')
+                except ValueError as e:
+                    transaction.set_rollback(True)
+                    return erro(str(e))
+                if acao == 'guardar':
+                    c.segurar = d.get('segurar') is True
+                else:
+                    c.aberta, c.dono, c.segurar = False, None, False
+                    repetidos = itens_em_outras_caixas(c)
+        if acao != 'manter':
+            c.atualizado_por = u
         c.save()
-    return JsonResponse({**caixa_json(c), 'repetidos': [] if c.cancelada else itens_em_outras_caixas(c)})
+    return JsonResponse({**caixa_json(c, u), 'repetidos': repetidos})
 
 
 # ---------- BH+ (banco de horas) ----------

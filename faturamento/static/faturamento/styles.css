@@ -915,6 +915,10 @@ p.pt-pendente { display: block; padding: 8px 10px; font-size: 13.5px; }
 
 /* ---------- Remessa: caixas e etiqueta ---------- */
 .cx-cancelada td { opacity: .6; }
+.cx-segurar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; background: var(--azul-suave); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; }
+.cx-segurar label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.cx-segurar input { width: auto; }
+.cx-segurar small { flex-basis: 100%; }
 .etiqueta { border: 1.5px solid #000; background: #fff; color: #000; font-family: Calibri, Arial, sans-serif; }
 .etiqueta > * + * { border-top: 1.5px solid #000; }
 .et-topo { display: grid; grid-template-columns: 1fr 1.2fr 1fr; align-items: center; padding: 12px 14px; }

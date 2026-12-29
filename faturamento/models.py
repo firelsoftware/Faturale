@@ -425,7 +425,9 @@ class PopPasso(models.Model):
 
 class Caixa(models.Model):
     """Remessa: caixa do arquivo morto. O número é dado pelo sistema, começa em 2500 e nunca se repete:
-    caixa não se apaga, só se cancela, e a cancelada continua dona do número."""
+    caixa finalizada não se apaga, só se cancela, e a cancelada continua dona do número.
+    Quem abre uma caixa fica com ela (dono). Ao sair ela é liberada, a não ser que a pessoa marque "segurar".
+    Caixa aberta que nunca foi finalizada (nem teve etiqueta) some ao ser liberada, e o número volta para a fila."""
     PRIMEIRO_NUMERO = 2500
     MAX_ITENS = 96  # a etiqueta tem 6 colunas x 16 linhas
 
@@ -435,6 +437,9 @@ class Caixa(models.Model):
     competencia = models.DateField('competência')  # sempre dia 1
     itens = models.TextField('lotes e protocolos', blank=True)  # um por linha
     cancelada = models.BooleanField(default=False)
+    aberta = models.BooleanField('ainda não finalizada', default=False)
+    dono = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')  # quem está mexendo
+    segurar = models.BooleanField(default=False)
     criado_por = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')
     criado_em = models.DateTimeField(default=timezone.now)
     atualizado_por = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')
@@ -446,6 +451,8 @@ class Caixa(models.Model):
         verbose_name_plural = 'caixas do arquivo'
 
     def delete(self, *args, **kwargs):
+        if self.aberta:
+            return super().delete(*args, **kwargs)
         raise ValueError('Caixa não se apaga: cancele. O número não pode ser usado de novo.')
 
     def __str__(self):
