@@ -1677,7 +1677,7 @@ function telaConvenios() {
             <button class="btn btn-claro btn-mini" data-duvida title="Perguntar ou ver as dúvidas sobre este convênio">💬 Dúvida${c.duvidas_abertas ? ` <span class="chat-conta">${c.duvidas_abertas}</span>` : c.duvidas_total ? ` <small class="apagado">(${c.duvidas_total})</small>` : ''}</button>
             ${podeEditar ? '<button class="btn btn-claro btn-mini" data-part>Editar</button>' : ''}</span></header>
           <div class="tags">${etiquetas(c)}${popTags(c)}</div>
-          ${c.pop ? '<button class="link-faq" data-ver-pop>Ver o POP da remessa</button>' : ''}
+          ${c.pop || c.pop_passos?.length ? '<button class="link-faq" data-ver-pop>Ver o POP da remessa</button>' : ''}
           ${c.particularidades ? `<p class="conv-obs">${esc(c.particularidades).replace(/\n/g, '<br>')}</p>` : ''}
           ${(c.faq || []).length ? `<div class="faq">${c.faq.slice(-3).map((f) => `<div class="faq-item"><p class="faq-p">${esc(f.pergunta)}</p><p class="faq-r">${esc(f.resposta).replace(/\n/g, '<br>')}</p></div>`).join('')}
             ${c.faq.length > 3 ? `<button class="link-faq" data-duvida>Ver as ${c.faq.length} perguntas e respostas</button>` : ''}</div>` : ''}
@@ -1729,8 +1729,72 @@ const carregarPopInfo = async () => { if (!popInfo) popInfo = await api('/api/po
 function verPop(c) {
   carregarPopInfo().then(() => modal(`<h2>POP da remessa · ${esc(c.nome)}</h2>
     <div class="tags" style="margin-bottom:10px">${popTags(c)}</div>
-    <div class="pop-texto">${textoPop(c.pop)}</div>
-    <div class="rodape"><button class="btn btn-claro" data-fechar>Fechar</button></div>`)).catch((e) => avisar(e.message, true));
+    ${c.pop ? `<div class="pop-texto">${textoPop(c.pop)}</div>` : ''}
+    ${passosPop(c)}
+    <div class="rodape"><button class="btn btn-claro" data-fechar>Fechar</button></div>`, (el) => $('.modal', el).classList.toggle('pop-largo', !!c.pop_passos?.length))).catch((e) => avisar(e.message, true));
+}
+
+const passosPop = (c) => (c.pop_passos?.length ? `<h3 class="passos-titulo">Passo a passo</h3><ol class="passos">${c.pop_passos.map((p, i) => `<li>
+    <div class="passo-cab"><span class="passo-n">${i + 1}</span><div>${p.titulo ? `<b>${esc(p.titulo)}</b>` : ''}${p.texto ? `<p>${textoPop(p.texto)}</p>` : ''}</div></div>
+    ${p.imagem ? `<a href="/api/pop/passos/${p.id}/imagem" target="_blank" rel="noopener" title="Abrir a imagem maior"><img loading="lazy" src="/api/pop/passos/${p.id}/imagem" alt="Passo ${i + 1}${p.titulo ? `: ${esc(p.titulo)}` : ''}"></a>` : ''}</li>`).join('')}</ol>` : '');
+
+// Editor do passo a passo: títulos e textos são gravados no "Salvar"; imagem nova, ordem e exclusão valem na hora.
+function editarPassos(c) {
+  modal('<div id="ed-passos"></div>', (el, fechar) => {
+    const caixa = $('#ed-passos', el);
+    $('.modal', el).classList.add('pop-largo');
+    let passos = (c.pop_passos || []).map((p) => ({ ...p }));
+    const guardar = () => $$('[data-passo]', caixa).forEach((l) => { const p = passos[+l.dataset.passo]; p.novoTitulo = $('[name=titulo]', l).value; p.novoTexto = $('[name=texto]', l).value; });
+    const desenhar = () => {
+      caixa.innerHTML = `<h2>Passo a passo · ${esc(c.nome)}</h2>
+        ${passos.map((p, i) => `<div class="passo-ed" data-passo="${i}"><span class="passo-n">${i + 1}</span>
+          ${p.imagem ? `<img src="/api/pop/passos/${p.id}/imagem" alt="Imagem do passo ${i + 1}">` : '<span class="passo-sem">sem imagem</span>'}
+          <div class="passo-campos"><input name="titulo" maxlength="120" placeholder="O que fazer" value="${esc(p.novoTitulo ?? p.titulo)}"><textarea name="texto" rows="2" maxlength="2000" placeholder="Detalhes">${esc(p.novoTexto ?? p.texto)}</textarea></div>
+          <div class="passo-acoes"><button class="btn btn-claro btn-mini" data-sobe title="Subir" ${i ? '' : 'disabled'}>↑</button><button class="btn btn-claro btn-mini" data-desce title="Descer" ${i < passos.length - 1 ? '' : 'disabled'}>↓</button><button class="btn btn-claro btn-mini" data-tira title="Excluir o passo">×</button></div></div>`).join('') || '<p class="apagado">Nenhum passo ainda. Envie as imagens na ordem ou crie um passo só com texto.</p>'}
+        <div class="passo-novo"><label class="btn btn-claro btn-mini">Adicionar imagens<input type="file" id="passo-imagens" accept="image/png,image/jpeg" multiple hidden></label>
+          <button class="btn btn-claro btn-mini" data-so-texto>Adicionar passo sem imagem</button> <small class="apagado">PNG ou JPG até 5 MB. Cubra nome e número de paciente antes de enviar.</small></div>
+        <div class="rodape"><button class="btn btn-claro" data-sair>Fechar</button><button class="btn btn-primario" data-salvar>Salvar</button></div>`;
+    };
+    const novo = async (campos) => {
+      const fd = new FormData();
+      Object.entries(campos).forEach(([k, v]) => fd.append(k, v));
+      passos.push(await api(`/api/convenios/${c.id}/passos`, { method: 'POST', body: fd }));
+    };
+    const ordenar = () => api(`/api/convenios/${c.id}/passos`, { method: 'PUT', corpo: { ids: passos.map((p) => p.id) } });
+    const sair = async () => { fechar(); await carregarListas(); telaConvenios(); };
+    caixa.addEventListener('change', tentar(async (e) => {
+      if (e.target.id !== 'passo-imagens') return;
+      guardar();
+      try { for (const f of [...e.target.files]) await novo({ imagem: f }); } finally { desenhar(); }
+    }));
+    caixa.addEventListener('click', tentar(async (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      const i = +b.closest('[data-passo]')?.dataset.passo;
+      if (b.hasAttribute('data-sair')) return sair();
+      guardar();
+      if (b.hasAttribute('data-so-texto')) { await novo({ titulo: 'Novo passo' }); desenhar(); }
+      if (b.hasAttribute('data-sobe') || b.hasAttribute('data-desce')) {
+        const j = b.hasAttribute('data-sobe') ? i - 1 : i + 1;
+        [passos[i], passos[j]] = [passos[j], passos[i]];
+        await ordenar(); desenhar();
+      }
+      if (b.hasAttribute('data-tira')) {
+        if (!confirm(`Excluir o passo ${i + 1}?`)) return;
+        await api(`/api/pop/passos/${passos[i].id}`, { method: 'DELETE' });
+        passos.splice(i, 1); desenhar();
+      }
+      if (b.hasAttribute('data-salvar')) {
+        for (const p of passos) {
+          if (p.novoTitulo === p.titulo && p.novoTexto === p.texto) continue;
+          const fd = new FormData(); fd.append('titulo', p.novoTitulo); fd.append('texto', p.novoTexto);
+          await api(`/api/pop/passos/${p.id}`, { method: 'POST', body: fd });
+        }
+        avisar('Passo a passo salvo.'); await sair();
+      }
+    }));
+    desenhar();
+  });
 }
 
 function editarPop(c) {
@@ -1777,9 +1841,10 @@ function telaPop() {
         ${s.pop.length ? '<button class="link-faq" data-pop-limpar>limpar filtros</button>' : ''}</div>
       <p class="apagado" style="font-size:12px;margin:8px 0 12px">${lista.length} convênio(s)${s.pop.length > 1 ? ' com todas as etiquetas escolhidas' : ''}</p>
       <div class="conv-grade">${lista.map((c) => `<article class="conv-card" data-id="${c.id}">
-          <header><b>${esc(c.nome)}</b><span class="acoes">${podeEditar ? '<button class="btn btn-claro btn-mini" data-editar-pop>Editar POP</button>' : ''}</span></header>
+          <header><b>${esc(c.nome)}</b><span class="acoes">${podeEditar ? '<button class="btn btn-claro btn-mini" data-editar-pop>Editar POP</button>' : ''}${podeImportar ? ' <button class="btn btn-claro btn-mini" data-editar-passos>Passo a passo</button>' : ''}</span></header>
           <div class="tags">${popTags(c) || '<span class="tag vazio">Sem POP</span>'}${ehDiario(c) ? '<span class="tag prazo">Diário</span>' : ''}</div>
-          ${c.pop ? `<div class="pop-texto curto">${textoPop(c.pop)}</div><button class="link-faq" data-ver-pop>Ver tudo</button>` : ''}
+          ${c.pop ? `<div class="pop-texto curto">${textoPop(c.pop)}</div>` : ''}
+          ${c.pop || c.pop_passos?.length ? `<button class="link-faq" data-ver-pop>Ver tudo${c.pop_passos?.length ? ` · passo a passo com ${c.pop_passos.length} etapa(s)` : ''}</button>` : ''}
           <footer><span>Portal: ${c.prazo_texto ? esc(c.prazo_texto) : '—'}${vaiHoje(c) ? ' <span class="selo conferido">aberto hoje</span>' : ''}</span></footer>
         </article>`).join('') || '<div class="vazio">Nenhum convênio nesse filtro.</div>'}</div>
     </div></div>`;
@@ -1831,6 +1896,7 @@ const cliquePop = tentar(async (e) => {
   else if (b.hasAttribute('data-pop-limpar')) { s.pop = []; telaPop(); }
   else if (b.hasAttribute('data-ver-pop') && conv) verPop(conv);
   else if (b.hasAttribute('data-editar-pop') && conv) editarPop(conv);
+  else if (b.hasAttribute('data-editar-passos') && conv) editarPassos(conv);
   else if (b.hasAttribute('data-pop-texto') && sec) { sec.aberto = !sec.aberto; telaPop(); }
   else if (b.dataset.popTirar && sec) { sec.ids = sec.ids.filter((id) => id !== Number(b.dataset.popTirar)); telaPop(); }
   else if (b.hasAttribute('data-pop-cancelar')) { popPrevia = null; telaPop(); }

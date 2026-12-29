@@ -118,3 +118,63 @@ class PopTiTests(TestCase):
         self.assertEqual(self.client.post('/api/pop/ler', {'arquivo': f}).status_code, 200)
         r = self.client.post('/api/pop/gravar', {'convenios': [{'id': c.id, 'pop': 'Escanear', 'etiquetas': ['escaneado']}]}, content_type='application/json')
         self.assertEqual(r.json()['convenios'], 1)
+
+
+class PopPassosTests(TestCase):
+    PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 40
+
+    def setUp(self):
+        import tempfile
+        from django.test import override_settings
+        pasta = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(pasta.cleanup)
+        troca = override_settings(MEDIA_ROOT=pasta.name)
+        troca.enable()
+        self.addCleanup(troca.disable)
+        self.ti = Usuario.objects.create_user('ti', password='x', perfil='ti', trocar_senha=False)
+        self.fat = Usuario.objects.create_user('fat', password='x', perfil='faturista', trocar_senha=False)
+        self.c = Convenio.objects.create(nome='Convênio Teste', pop='Texto antigo')
+        self.url = f'/api/convenios/{self.c.id}/passos'
+
+    def arq(self, nome='a.png'):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return SimpleUploadedFile(nome, self.PNG)
+
+    def novo(self, **d):
+        return self.client.post(self.url, d)
+
+    def test_cria_ordena_edita_e_apaga(self):
+        self.client.force_login(self.ti)
+        a = self.novo(titulo='Um', texto='Abrir\nSenha: Segredo@1', imagem=self.arq()).json()
+        b = self.novo(titulo='Dois').json()
+        self.assertNotIn('Segredo', a['texto'])
+        self.assertTrue(a['imagem'])
+        self.assertFalse(b['imagem'])
+        self.assertEqual(self.client.put(self.url, {'ids': [b['id'], a['id']]}, content_type='application/json').status_code, 200)
+        self.assertEqual(self.client.put(self.url, {'ids': [b['id']]}, content_type='application/json').status_code, 409)
+        self.client.post(f"/api/pop/passos/{b['id']}", {'titulo': 'Dois novo'})
+        # importar o POP de novo não mexe nos passos
+        self.client.post('/api/pop/gravar', {'convenios': [{'id': self.c.id, 'pop': 'Outro', 'etiquetas': []}]}, content_type='application/json')
+        self.client.force_login(self.fat)
+        c = next(x for x in self.client.get('/api/convenios').json() if x['id'] == self.c.id)
+        self.assertEqual([p['titulo'] for p in c['pop_passos']], ['Dois novo', 'Um'])
+        r = self.client.get(f"/api/pop/passos/{a['id']}/imagem")
+        self.assertEqual((r.status_code, r['Content-Type']), (200, 'image/png'))
+        self.assertEqual(b''.join(r.streaming_content), self.PNG)
+        r.close()
+        self.client.force_login(self.ti)
+        self.assertEqual(self.client.delete(f"/api/pop/passos/{a['id']}").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/pop/passos/{a['id']}/imagem").status_code, 404)
+
+    def test_quem_pode_e_o_que_entra(self):
+        self.client.force_login(self.fat)
+        self.assertEqual(self.novo(titulo='X').status_code, 403)
+        self.client.force_login(self.ti)
+        self.assertEqual(self.novo(imagem=self.arq('a.svg')).status_code, 400)
+        self.assertEqual(self.novo().status_code, 400)
+        p = self.novo(titulo='X', imagem=self.arq()).json()
+        self.client.logout()
+        self.assertEqual(self.client.get(f"/api/pop/passos/{p['id']}/imagem").status_code, 401)
+        pub = self.client.get('/api/publico/convenios')
+        if pub.status_code == 200:
+            self.assertEqual(next(x for x in pub.json() if x['id'] == self.c.id)['pop_passos'], [])

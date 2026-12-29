@@ -506,6 +506,7 @@ def convenio_json(c, feriados=None):
         'precisa_senha': c.precisa_senha, 'particularidades': c.particularidades,
         'prazo_operadora': c.prazo_operadora, 'sem_vencimento': c.sem_vencimento,
         'pop': c.pop, 'pop_etiquetas': c.pop_etiquetas or [],
+        'pop_passos': [passo_json(p) for p in c.passos.all()],
         'faq': [{'pergunta': d.texto, 'resposta': d.resposta} for d in sorted(
             (d for d in (c.duvidas.all() if hasattr(c, '_prefetched_objects_cache') and 'duvidas' in c._prefetched_objects_cache
                          else c.duvidas.exclude(resposta='')) if d.resposta), key=lambda d: d.id)],
@@ -583,7 +584,7 @@ def convenios(request):
     if request.method == 'GET':
         qs = sorted(Convenio.objects.select_related('faturista', 'responsavel_xml')
                     .annotate(n_duvidas_abertas=Count('duvidas', filter=Q(duvidas__resposta='')), n_duvidas=Count('duvidas'))
-                    .prefetch_related('duvidas'),
+                    .prefetch_related('duvidas', 'passos'),
                     key=lambda c: normalizar(c.nome))
         feriados = feriados_do_mes()
         return JsonResponse([convenio_json(c, feriados) for c in qs], safe=False)
@@ -1658,7 +1659,7 @@ def _so_get(fn):
 def publico_convenios(request):
     qs = sorted(Convenio.objects.filter(ativo=True).select_related('faturista', 'responsavel_xml')
                 .annotate(n_duvidas_abertas=Count('duvidas', filter=Q(duvidas__resposta='')), n_duvidas=Count('duvidas'))
-                    .prefetch_related('duvidas'),
+                    .prefetch_related('duvidas', 'passos'),
                 key=lambda c: normalizar(c.nome))
     feriados = feriados_do_mes()
     return JsonResponse([sem_pessoas(convenio_json(c, feriados)) for c in qs], safe=False)
@@ -1671,6 +1672,7 @@ def sem_pessoas(d):
             d[k] = None
     if 'pop' in d:  # POP é procedimento interno da remessa
         d['pop'] = ''
+        d['pop_passos'] = []
     return d
 
 
@@ -2238,6 +2240,93 @@ def pop_gravar(request):
             g.atualizado_por = request.user
             g.save()
     return JsonResponse({'ok': True, 'convenios': n})
+
+
+# ---------- Passo a passo com imagens do POP ----------
+MAX_PASSOS = 40
+
+
+def passo_json(p):
+    return {'id': p.id, 'titulo': p.titulo, 'texto': p.texto, 'imagem': bool(p.imagem)}
+
+
+def aplicar_passo(p, d, arquivo, u):
+    """Título e texto passam pela mesma limpeza de senhas do POP. Imagem: só PNG/JPG até 5 MB."""
+    from .pop import limpar_texto
+    if 'titulo' in d:
+        p.titulo = limpar_texto(str(d.get('titulo') or '').replace('\n', ' '))[:120]
+    if 'texto' in d:
+        p.texto = limpar_texto(str(d.get('texto') or ''))[:2000]
+    if not (p.titulo or p.texto or arquivo or p.imagem):
+        raise ValueError('Preencha o passo ou envie uma imagem.')
+    p.atualizado_por = u
+    if arquivo:
+        ext = Path(arquivo.name).suffix.lower()
+        if ext not in TIPOS_IMAGEM or arquivo.size > 5 * 1024 * 1024:
+            raise ValueError('Imagem: envie PNG ou JPG de até 5 MB.')
+        if p.imagem:
+            p.imagem.delete(save=False)
+        p.imagem.save(f'passo-{p.convenio_id}{ext}', arquivo, save=False)
+
+
+@api(None, ('POST', 'PUT'))
+def pop_passos(request, pk):
+    """POST = novo passo no fim (multipart, por causa da imagem); PUT = nova ordem ({ids: [...]})."""
+    from django.db import transaction
+    from .models import PopPasso
+    if not pode_importar_pop(request.user):
+        return erro('Sem acesso.', 403)
+    c = Convenio.objects.filter(pk=pk).first()
+    if not c:
+        return erro('Convênio não encontrado.', 404)
+    atuais = list(c.passos.all())
+    if request.method == 'PUT':
+        ids = request.dados.get('ids')
+        if not isinstance(ids, list) or len(ids) != len(atuais) or set(map(str, ids)) != {str(p.id) for p in atuais}:
+            return erro('A lista de passos mudou. Abra de novo.', 409)
+        with transaction.atomic():
+            for n, i in enumerate(ids, 1):
+                PopPasso.objects.filter(pk=i, convenio=c).update(ordem=n)
+        return JsonResponse({'ok': True})
+    if len(atuais) >= MAX_PASSOS:
+        return erro(f'Cada convênio pode ter até {MAX_PASSOS} passos.')
+    p = PopPasso(convenio=c, ordem=max((x.ordem for x in atuais), default=0) + 1)
+    try:
+        aplicar_passo(p, request.POST, request.FILES.get('imagem'), request.user)
+    except ValueError as e:
+        return erro(str(e))
+    p.save()
+    return JsonResponse(passo_json(p))
+
+
+@api(None, ('POST', 'DELETE'))
+def pop_passo(request, pk):
+    from .models import PopPasso
+    if not pode_importar_pop(request.user):
+        return erro('Sem acesso.', 403)
+    p = PopPasso.objects.filter(pk=pk).first()
+    if not p:
+        return erro('Passo não encontrado.', 404)
+    if request.method == 'DELETE':
+        if p.imagem:
+            p.imagem.delete(save=False)
+        p.delete()
+        return JsonResponse({'ok': True})
+    try:
+        aplicar_passo(p, request.POST, request.FILES.get('imagem'), request.user)
+    except ValueError as e:
+        return erro(str(e))
+    p.save()
+    return JsonResponse(passo_json(p))
+
+
+@api(None)
+def pop_passo_imagem(request, pk):
+    from .models import PopPasso
+    p = PopPasso.objects.filter(pk=pk).first()
+    if not p or not p.imagem:
+        return erro('Sem imagem.', 404)
+    return servir_arquivo(p.imagem, f'passo-{p.id}')
 
 
 # ---------- BH+ (banco de horas) ----------

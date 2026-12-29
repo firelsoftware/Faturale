@@ -406,6 +406,23 @@ class PopGeral(models.Model):
         verbose_name = 'POP geral'
 
 
+class PopPasso(models.Model):
+    """Passo a passo com imagens do POP de um convênio (ex.: como anexar no portal).
+    Fica separado do texto do POP: importar o POP de novo não apaga os passos."""
+    convenio = models.ForeignKey(Convenio, models.CASCADE, related_name='passos')
+    ordem = models.PositiveIntegerField(default=0)
+    titulo = models.CharField('título', max_length=120, blank=True)
+    texto = models.TextField(blank=True)
+    imagem = models.FileField(upload_to='pop/', blank=True)
+    atualizado_por = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['ordem', 'id']
+        verbose_name = 'passo do POP'
+        verbose_name_plural = 'passos do POP'
+
+
 class LancamentoHora(models.Model):
     """BH+: pedido de lançamento de horas (ex.: 14/12, das 18:00 às 21:00), já combinado com a coordenação.
     Depois de enviado não se edita nem se apaga: só muda a situação (aprovado, recusado,
