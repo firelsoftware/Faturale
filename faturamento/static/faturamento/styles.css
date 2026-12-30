@@ -960,7 +960,8 @@ p.pt-pendente { display: block; padding: 8px 10px; font-size: 13.5px; }
   #area-etiqueta .et-convenio.pequena { font-size: 7.5pt; }
   #area-etiqueta .et-convenio.minima { font-size: 5.5pt; }
   #area-etiqueta .et-mes { font-size: 15pt; padding: .8mm; line-height: 1.15; }
-  #area-etiqueta table td { height: 4.6mm; padding: 0 .5mm; font-size: 8.5pt; line-height: 1; }
+  #area-etiqueta table td { height: 4.6mm; padding: 0 .5mm; font-size: 16pt; line-height: 1; }
+  #area-etiqueta table td.medio { font-size: 10pt; }
   #area-etiqueta table td.longo { font-size: 6pt; }
   #area-etiqueta .et-linha.et-caixa b { font-size: 34pt; line-height: 1; padding: 1.5mm; }
 }
