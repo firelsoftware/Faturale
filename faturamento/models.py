@@ -425,7 +425,8 @@ class PopPasso(models.Model):
 
 class Caixa(models.Model):
     """Remessa: caixa do arquivo morto. O número é dado pelo sistema, começa em 2500 e nunca se repete:
-    caixa finalizada não se apaga, só se cancela, e a cancelada continua dona do número.
+    caixa finalizada não se apaga nem se cancela (as canceladas antigas continuam donas do número).
+    Para editar uma finalizada é preciso autorização da coordenação (ver PedidoEdicaoCaixa).
     Quem abre uma caixa fica com ela (dono). Ao sair ela é liberada, a não ser que a pessoa marque "segurar".
     Caixa aberta que nunca foi finalizada (nem teve etiqueta) some ao ser liberada, e o número volta para a fila."""
     PRIMEIRO_NUMERO = 2500
@@ -453,7 +454,7 @@ class Caixa(models.Model):
     def delete(self, *args, **kwargs):
         if self.aberta:
             return super().delete(*args, **kwargs)
-        raise ValueError('Caixa não se apaga: cancele. O número não pode ser usado de novo.')
+        raise ValueError('Caixa finalizada não se apaga. O número não pode ser usado de novo.')
 
     def __str__(self):
         return f'Caixa {self.numero:04d}'
@@ -467,6 +468,33 @@ class CaixaConvenio(models.Model):
     class Meta:
         ordering = ['id']
         constraints = [models.UniqueConstraint(fields=['caixa', 'convenio'], name='caixa_convenio_unico')]
+
+
+class PedidoEdicaoCaixa(models.Model):
+    """Pedido para editar uma caixa finalizada. A coordenação autoriza ou recusa.
+    A autorização vale para quem pediu, só nessa caixa e para uma edição: ao salvar, vira "usado"."""
+    class Situacao(models.TextChoices):
+        PENDENTE = 'pendente', 'Aguardando autorização'
+        AUTORIZADO = 'autorizado', 'Autorizado'
+        RECUSADO = 'recusado', 'Recusado'
+        USADO = 'usado', 'Edição feita'
+
+    ABERTOS = ('pendente', 'autorizado')
+
+    caixa = models.ForeignKey(Caixa, models.CASCADE, related_name='pedidos_edicao')
+    usuario = models.ForeignKey(Usuario, models.CASCADE, related_name='+')
+    motivo = models.CharField(max_length=300)
+    situacao = models.CharField('situação', max_length=10, choices=Situacao.choices, default=Situacao.PENDENTE)
+    criado_em = models.DateTimeField(default=timezone.now)
+    decidido_por = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')
+    decidido_em = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['id']
+        verbose_name = 'pedido de edição de caixa'
+        verbose_name_plural = 'pedidos de edição de caixa'
+        constraints = [models.UniqueConstraint(fields=['caixa', 'usuario'], condition=models.Q(situacao__in=['pendente', 'autorizado']),
+                                               name='um_pedido_aberto_por_pessoa')]
 
 
 class LancamentoHora(models.Model):
