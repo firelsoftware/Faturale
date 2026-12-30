@@ -961,6 +961,10 @@ p.pt-pendente { display: block; padding: 8px 10px; font-size: 13.5px; }
   #area-etiqueta .et-convenio.minima { font-size: 5.5pt; }
   #area-etiqueta .et-mes { font-size: 15pt; padding: .8mm; line-height: 1.15; }
   #area-etiqueta table td { height: 4.6mm; padding: 0 .5mm; font-size: 14pt; line-height: 1; }
+  /* O fundo branco dos quadros cobria a borda dos lados: fundo transparente e contorno desenhado por cima */
+  #area-etiqueta .etiqueta { position: relative; }
+  #area-etiqueta .etiqueta::after { content: ''; position: absolute; inset: -1.5px; border: 1.5px solid #000; pointer-events: none; }
+  #area-etiqueta table td { background: transparent; }
   #area-etiqueta table td + td { border-left: 1.8pt solid #000; } /* separa um lote do outro */
   #area-etiqueta table td.medio { font-size: 8.5pt; }
   #area-etiqueta table td.longo { font-size: 6pt; }
