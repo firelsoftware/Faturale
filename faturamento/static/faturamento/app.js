@@ -1940,7 +1940,7 @@ function etiquetaCaixa(c) {
   const celulas = Array.from({ length: 96 }, (_, i) => c.itens[i] || '');
   const linhas = Array.from({ length: 16 }, (_, l) => `<tr>${celulas.slice(l * 6, l * 6 + 6).map((x) => `<td${x.length > 11 ? ' class="longo"' : ''}>${esc(x)}</td>`).join('')}</tr>`).join('');
   return `<div class="etiqueta">
-    <div class="et-topo"><img src="/static/faturamento/logo-faturale.png" alt="Faturale"><b>${esc(c.unidade)}</b><img src="/static/faturamento/logo-opty.png" alt="Opty"></div>
+    <div class="et-topo"><img src="/static/faturamento/logo-faturale.png" alt="Faturale"><b${c.unidade.length > 9 ? ' class="longa"' : ''}>${esc(c.unidade)}</b><img src="/static/faturamento/logo-opty.png" alt="Opty"></div>
     <div class="et-linha"><span>SETOR:</span><b>FATURAMENTO</b></div>
     <div class="et-convenio ${letraConvenios(convs.length)}">${esc(convs)}</div>
     <div class="et-mes">${mesCaixa(c.competencia)}</div>
