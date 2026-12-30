@@ -2386,7 +2386,7 @@ def aplicar_caixa(c, d, rascunho=False):
             raise ValueError('Informe o mês e o ano.')
         c.competencia = date(int(m[1]), int(m[2]), 1)
     if 'unidade' in d:
-        c.unidade = str(d['unidade'] or '').strip().upper()[:20] or 'HOB'
+        c.unidade = str(d['unidade'] or '').upper()[:20].strip(' ,;/.-') or 'HOB'  # "HOB," vira "HOB"; "HOB/ISOB" fica
     if 'itens' in d:
         itens = list(dict.fromkeys(x for x in re.split(r'[\s,;]+', str(d['itens'] or '')) if x))
         for x in itens:  # só número de lote ou protocolo: nome de paciente não entra na etiqueta

@@ -213,6 +213,10 @@ class CaixasTests(TestCase):
         self.assertEqual(Caixa.objects.get(pk=a['id']).ligacoes.count(), 0)
         self.assertEqual(len(self.pronta(itens=' '.join(str(i) for i in range(96)))['itens']), 96)
 
+    def test_unidade_sem_pontuacao_sobrando(self):
+        for digitado, fica in (('hob,', 'HOB'), ('HOB/', 'HOB'), ('hob/isob', 'HOB/ISOB'), (' , ', 'HOB')):
+            self.assertEqual(self.pronta(unidade=digitado)['unidade'], fica)
+
     def test_varios_convenios(self):
         a = self.pronta(convenioIds=[self.d.id, self.c.id, self.d.id])
         self.assertEqual([x['nome'] for x in a['convenios']], ['Cassi', 'Bradesco'])
