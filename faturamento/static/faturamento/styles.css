@@ -919,6 +919,10 @@ p.pt-pendente { display: block; padding: 8px 10px; font-size: 13.5px; }
 .cx-segurar label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .cx-segurar input { width: auto; }
 .cx-segurar small { flex-basis: 100%; }
+.cx-todos { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; cursor: pointer; }
+.cx-retirar { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 6px 12px; max-height: 45vh; overflow: auto; }
+.cx-retirar label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.cx-todos input, .cx-retirar input { width: auto; }
 .etiqueta { border: 1.5px solid #000; background: #fff; color: #000; font-family: Calibri, Arial, sans-serif; }
 .etiqueta > * + * { border-top: 1.5px solid #000; }
 .et-topo { display: grid; grid-template-columns: 1fr 1.2fr 1fr; align-items: center; padding: 12px 14px; }

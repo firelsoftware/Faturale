@@ -183,6 +183,27 @@ class CaixasTests(TestCase):
         c = Caixa.objects.get()
         self.assertEqual((c.dono, c.itens), (self.ana, '99'))
 
+    def test_so_a_coordenacao_retira_lotes(self):
+        a = self.abrir()  # caixa segurada por alguém que saiu
+        self.acao(a, 'guardar', segurar=True, convenioIds=[self.d.id], itens='1 2 3')
+        for u in (self.ana, self.bia, self.ti, self.larissa):
+            self.como(u)
+            self.assertFalse(self.lista()[0]['podeRetirar'])
+            self.assertEqual(self.acao(a, 'retirar', itens=['1']).status_code, 403)
+        self.como(self.thalita)
+        self.assertTrue(self.lista()[0]['podeRetirar'])
+        for ruim in ([], ['9'], 'x', None):
+            self.assertEqual(self.acao(a, 'retirar', itens=ruim).status_code, 400)
+        self.assertEqual(self.acao(a, 'retirar', itens=['1', '3', '9']).json()['itens'], ['2'])
+        c = Caixa.objects.get()
+        self.assertEqual((c.dono, c.segurar, c.retiradas.get().itens, c.retiradas.get().por), (self.ana, True, '1\n3', self.thalita))
+        self.como(self.ana)  # tela antiga não devolve o que saiu
+        self.assertEqual(self.acao(a, 'guardar', segurar=True, itens='1 2 3').status_code, 400)
+        self.assertEqual(Caixa.objects.get().itens, '2')
+        self.assertEqual(self.acao(a, 'guardar', segurar=True, itens='2 4').status_code, 200)
+        self.como(self.bia)  # a outra pessoa refaz em caixa nova, sem aviso de repetido
+        self.assertEqual(self.pronta(itens='1 3')['repetidos'], [])
+
     def test_itens(self):
         self.assertEqual(self.pronta(itens='1000010207, 373457\n373457')['itens'], ['1000010207', '373457'])
         self.assertEqual(self.pronta(itens='373457')['repetidos'], [{'item': '373457', 'caixa': 2500}])

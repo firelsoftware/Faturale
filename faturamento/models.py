@@ -497,6 +497,20 @@ class PedidoEdicaoCaixa(models.Model):
                                                name='um_pedido_aberto_por_pessoa')]
 
 
+class RetiradaCaixa(models.Model):
+    """Lotes que a coordenação retirou de uma caixa (ex.: a pessoa foi desligada e outra vai refazer em caixa nova).
+    Fica registrado quem retirou e quando, e o lote retirado não volta para a mesma caixa sem a coordenação."""
+    caixa = models.ForeignKey(Caixa, models.CASCADE, related_name='retiradas')
+    itens = models.TextField('lotes e protocolos')  # um por linha
+    por = models.ForeignKey(Usuario, models.SET_NULL, null=True, related_name='+')
+    em = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['id']
+        verbose_name = 'retirada de lotes da caixa'
+        verbose_name_plural = 'retiradas de lotes da caixa'
+
+
 class LancamentoHora(models.Model):
     """BH+: pedido de lançamento de horas (ex.: 14/12, das 18:00 às 21:00), já combinado com a coordenação.
     Depois de enviado não se edita nem se apaga: só muda a situação (aprovado, recusado,

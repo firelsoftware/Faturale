@@ -2363,7 +2363,7 @@ def caixa_json(c, u):
             'competencia': c.competencia.strftime('%Y-%m'), 'itens': c.itens.split('\n') if c.itens else [],
             'cancelada': c.cancelada, 'aberta': c.aberta, 'segurar': c.segurar, 'minha': bool(c.dono_id) and c.dono_id == u.id,
             'dono': c.dono.nome if c.dono else None,
-            'podeEditar': pode, 'meuPedido': meu.situacao if meu else None,
+            'podeEditar': pode, 'podeRetirar': autoriza and bool(c.itens) and not c.cancelada, 'meuPedido': meu.situacao if meu else None,
             'pedidos': [{'id': p.id, 'quem': p.usuario.nome, 'motivo': p.motivo, 'em': iso(p.criado_em)} for p in pedidos if p.situacao == 'pendente'] if autoriza else [],
             'criadoPor': c.criado_por.nome if c.criado_por else None, 'criadoEm': iso(c.criado_em)}
 
@@ -2472,11 +2472,11 @@ def caixas(request):
 @api('remessa', ('PUT',))
 def caixa(request, pk):
     """acao: abrir (pegar para mim), manter (sinal da tela), guardar, finalizar, soltar,
-    pedir (autorização para editar a finalizada), autorizar e recusar (coordenação). Ninguém assume a caixa de outra pessoa: só quem está com ela libera."""
-    from .models import Caixa, PedidoEdicaoCaixa
+    pedir (autorização para editar a finalizada), autorizar, recusar e retirar lotes (coordenação). Ninguém assume a caixa de outra pessoa: só quem está com ela libera."""
+    from .models import Caixa, PedidoEdicaoCaixa, RetiradaCaixa
     d, u = request.dados, request.user
     acao = d.get('acao')
-    if acao not in ('abrir', 'manter', 'guardar', 'finalizar', 'soltar', 'pedir', 'autorizar', 'recusar'):
+    if acao not in ('abrir', 'manter', 'guardar', 'finalizar', 'soltar', 'pedir', 'autorizar', 'recusar', 'retirar'):
         return erro('Ação inválida.')
     if acao != 'manter':
         liberar_caixas_paradas()
@@ -2508,6 +2508,18 @@ def caixa(request, pk):
             p.decidido_por, p.decidido_em = u, timezone.now()
             p.save()
             return JsonResponse(caixa_json(c, u))
+        if acao == 'retirar':  # vale para a caixa de qualquer pessoa; ela continua com quem está
+            if not autoriza_edicao_caixa(u):
+                return erro('Só a coordenação retira lotes da caixa.', 403)
+            pedidos = d.get('itens') if isinstance(d.get('itens'), list) else []
+            atuais = c.itens.split('\n') if c.itens else []
+            sai = [i for i in atuais if i in pedidos]
+            if not sai:
+                return erro('Escolha pelo menos um lote que esteja na caixa.')
+            c.itens = '\n'.join(i for i in atuais if i not in sai)
+            c.save(update_fields=['itens'])  # não conta como sinal da tela de quem está com a caixa
+            RetiradaCaixa.objects.create(caixa=c, itens='\n'.join(sai), por=u)
+            return JsonResponse(caixa_json(c, u))
         # Finalizada: quem ainda não está com ela só entra com autorização (o botão some na tela, mas a trava é aqui)
         if acao != 'soltar' and c.dono_id != u.id and not c.dono_id and not pode_editar_caixa(c, u):
             return erro('Esta caixa já foi finalizada. Peça autorização à coordenação para editar.', 403)
@@ -2523,7 +2535,12 @@ def caixa(request, pk):
             c.dono = u
             if acao in ('guardar', 'finalizar'):
                 try:
+                    antes = set(c.itens.split('\n'))
                     gravar_convenios(c, aplicar_caixa(c, d, rascunho=c.aberta and acao == 'guardar'))
+                    if not autoriza_edicao_caixa(u):  # tela aberta com os dados antigos não devolve o que foi retirado
+                        fora = {i for r in c.retiradas.all() for i in r.itens.split('\n')} & (set(c.itens.split('\n')) - antes)
+                        if fora:
+                            raise ValueError(f'A coordenação retirou desta caixa: {", ".join(sorted(fora)[:5])}. Apague da lista para salvar.')
                     if acao == 'finalizar' and not c.ligacoes.exists():
                         raise ValueError('Escolha pelo menos um convênio.')
                 except ValueError as e:

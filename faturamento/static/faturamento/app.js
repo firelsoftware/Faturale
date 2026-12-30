@@ -2080,6 +2080,28 @@ const pedidosCaixa = (lista) => {
       <td><button class="btn btn-primario btn-mini" data-cx-autorizar>Autorizar</button> <button class="btn btn-claro btn-mini" data-cx-recusar>Recusar</button></td></tr>`).join('')}</tbody></table></div></div>` : '';
 };
 
+// Só a coordenação: tira lotes da caixa de qualquer pessoa (ex.: alguém foi desligado e outra pessoa refaz em caixa nova)
+function retirarLotes(c, depois) {
+  modal(`<h2>Retirar lotes da caixa ${numCaixa(c.numero)}</h2><form>
+    <p class="apagado">${c.dono ? `A caixa está com ${esc(c.dono)} e continua com essa pessoa. ` : ''}Marque o que sai da caixa. Depois, os lotes podem entrar em outra caixa.</p>
+    <label class="cx-todos"><input type="checkbox" data-todos> <b>Marcar todos (${c.itens.length})</b></label>
+    <div class="cx-retirar">${c.itens.map((i) => `<label><input type="checkbox" name="item" value="${esc(i)}"> ${esc(i)}</label>`).join('')}</div>
+    <div class="rodape"><button type="button" class="btn btn-claro" data-fechar>Fechar</button><button class="btn btn-primario">Retirar</button></div></form>`,
+  (el, fechar) => {
+    const f = $('form', el);
+    $('[data-todos]', el).addEventListener('change', (e) => $$('[name=item]', el).forEach((x) => { x.checked = e.target.checked; }));
+    f.addEventListener('submit', tentar(async (e) => {
+      e.preventDefault();
+      const itens = $$('[name=item]', el).filter((x) => x.checked).map((x) => x.value);
+      if (!itens.length) throw new Error('Marque pelo menos um lote.');
+      if (!confirm(`Retirar ${itens.length} lote(s) da caixa ${numCaixa(c.numero)}?`)) return;
+      const b = $('.btn-primario', el);
+      b.disabled = true;
+      try { await acaoCaixa(c, 'retirar', { itens }); fechar(); avisar(`${itens.length} lote(s) retirado(s) da caixa ${numCaixa(c.numero)}.`); await depois(); } finally { b.disabled = false; }
+    }));
+  });
+}
+
 function pedirEdicao(c, depois) {
   modal(`<h2>Editar a caixa ${numCaixa(c.numero)}</h2><form>
     <p class="apagado">Esta caixa já foi finalizada. O pedido vai para a coordenação autorizar.</p>
@@ -2103,6 +2125,7 @@ function botoesCaixa(c) {
     else if (c.meuPedido === 'pendente') b.push('<span class="selo xml-pendente">Aguardando autorização</span>');
     else b.push('<button class="btn btn-claro btn-mini" data-cx-pedir>Pedir para editar</button>', c.meuPedido === 'recusado' ? '<span class="selo devolvido">Pedido recusado</span>' : '');
   }
+  if (c.podeRetirar) b.push('<button class="btn btn-claro btn-mini" data-cx-retirar>Retirar lotes</button>');
   return b.join(' ');
 }
 
@@ -2150,6 +2173,7 @@ async function telaRemessa() {
       await acaoCaixa(c, 'soltar'); avisar(`Caixa ${numCaixa(c.numero)} liberada.`); await carregar();
     }
     if (b.hasAttribute('data-cx-pedir')) pedirEdicao(c, carregar);
+    if (b.hasAttribute('data-cx-retirar')) retirarLotes(c, carregar);
   }));
   $('#cx-pedidos').addEventListener('click', tentar(async (e) => {
     const b = e.target.closest('[data-cx-autorizar],[data-cx-recusar]');
