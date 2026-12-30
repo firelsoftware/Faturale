@@ -66,10 +66,9 @@ class CaixasTests(TestCase):
         self.assertTrue(a['minha'] and a['aberta'])
         self.client.force_login(self.bia)
         vista = self.lista()[0]
-        self.assertEqual((vista['dono'], vista['minha'], vista['podeAssumir']), ('Ana', False, False))
+        self.assertEqual((vista['dono'], vista['minha']), ('Ana', False))
         for acao in ('abrir', 'manter', 'guardar', 'finalizar', 'soltar'):
             self.assertEqual(self.acao(a, acao, convenioIds=[self.c.id]).status_code, 409, acao)
-        self.assertEqual(self.acao(a, 'assumir').status_code, 403)
         self.assertEqual(self.abrir()['numero'], 2501)
 
     def test_nao_segurar_libera_e_o_numero_volta(self):
@@ -115,7 +114,7 @@ class CaixasTests(TestCase):
         self.assertFalse(self.lista()[0]['podeEditar'])
         for u in (self.ana, self.ti, self.larissa):
             self.como(u)
-            for acao in ('abrir', 'manter', 'guardar', 'finalizar', 'assumir'):
+            for acao in ('abrir', 'manter', 'guardar', 'finalizar'):
                 self.assertEqual(self.acao(a, acao, itens='9').status_code, 403, (u, acao))
         self.assertEqual(Caixa.objects.get().itens, '1')
         self.assertIsNone(Caixa.objects.get().dono)
@@ -174,14 +173,15 @@ class CaixasTests(TestCase):
         livre = self.lista()[0]  # parada: fica livre, mas não some
         self.assertEqual((livre['numero'], livre['dono'], livre['itens']), (2500, None, ['1', '2']))
 
-    def test_gestao_assume_sem_perder_dados(self):
+    def test_ninguem_assume_caixa_de_outra_pessoa(self):
         a = self.abrir()
         self.acao(a, 'guardar', segurar=True, convenioIds=[self.d.id], itens='99')
-        self.client.force_login(self.ti)
-        r = self.acao(a, 'assumir').json()
-        self.assertEqual((r['minha'], r['itens'], r['convenios'][0]['nome']), (True, ['99'], 'Cassi'))
-        self.client.force_login(self.ana)
-        self.assertEqual(self.acao(a, 'guardar', itens='1').status_code, 409)
+        for u in (self.bia, self.ti, self.larissa, self.thalita):
+            self.como(u)
+            self.assertEqual(self.acao(a, 'assumir').status_code, 400)
+            self.assertEqual(self.acao(a, 'abrir').status_code, 409)
+        c = Caixa.objects.get()
+        self.assertEqual((c.dono, c.itens), (self.ana, '99'))
 
     def test_itens(self):
         self.assertEqual(self.pronta(itens='1000010207, 373457\n373457')['itens'], ['1000010207', '373457'])

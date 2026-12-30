@@ -2362,7 +2362,7 @@ def caixa_json(c, u):
             'convenios': [{'id': l.convenio_id, 'nome': l.convenio.nome} for l in c.ligacoes.all()],
             'competencia': c.competencia.strftime('%Y-%m'), 'itens': c.itens.split('\n') if c.itens else [],
             'cancelada': c.cancelada, 'aberta': c.aberta, 'segurar': c.segurar, 'minha': bool(c.dono_id) and c.dono_id == u.id,
-            'dono': c.dono.nome if c.dono else None, 'podeAssumir': bool(c.dono_id) and c.dono_id != u.id and u.pode('usuarios') and pode,
+            'dono': c.dono.nome if c.dono else None,
             'podeEditar': pode, 'meuPedido': meu.situacao if meu else None,
             'pedidos': [{'id': p.id, 'quem': p.usuario.nome, 'motivo': p.motivo, 'em': iso(p.criado_em)} for p in pedidos if p.situacao == 'pendente'] if autoriza else [],
             'criadoPor': c.criado_por.nome if c.criado_por else None, 'criadoEm': iso(c.criado_em)}
@@ -2471,12 +2471,12 @@ def caixas(request):
 
 @api('remessa', ('PUT',))
 def caixa(request, pk):
-    """acao: abrir (pegar para mim), manter (sinal da tela), guardar, finalizar, soltar, assumir (gestão e TI),
-    pedir (autorização para editar a finalizada), autorizar e recusar (coordenação)."""
+    """acao: abrir (pegar para mim), manter (sinal da tela), guardar, finalizar, soltar,
+    pedir (autorização para editar a finalizada), autorizar e recusar (coordenação). Ninguém assume a caixa de outra pessoa: só quem está com ela libera."""
     from .models import Caixa, PedidoEdicaoCaixa
     d, u = request.dados, request.user
     acao = d.get('acao')
-    if acao not in ('abrir', 'manter', 'guardar', 'finalizar', 'soltar', 'assumir', 'pedir', 'autorizar', 'recusar'):
+    if acao not in ('abrir', 'manter', 'guardar', 'finalizar', 'soltar', 'pedir', 'autorizar', 'recusar'):
         return erro('Ação inválida.')
     if acao != 'manter':
         liberar_caixas_paradas()
@@ -2509,12 +2509,9 @@ def caixa(request, pk):
             p.save()
             return JsonResponse(caixa_json(c, u))
         # Finalizada: quem ainda não está com ela só entra com autorização (o botão some na tela, mas a trava é aqui)
-        if acao != 'soltar' and c.dono_id != u.id and not pode_editar_caixa(c, u) and (acao == 'assumir' or not c.dono_id):
+        if acao != 'soltar' and c.dono_id != u.id and not c.dono_id and not pode_editar_caixa(c, u):
             return erro('Esta caixa já foi finalizada. Peça autorização à coordenação para editar.', 403)
-        if acao == 'assumir':
-            if not u.pode('usuarios'):
-                return erro('Só gestão e TI assumem a caixa de outra pessoa.', 403)
-        elif c.dono_id and c.dono_id != u.id:
+        if c.dono_id and c.dono_id != u.id:
             return erro(f'A caixa {c.numero} está com {c.dono.nome}.', 409)
         repetidos = []
         if acao == 'soltar':

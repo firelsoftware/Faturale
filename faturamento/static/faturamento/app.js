@@ -2103,7 +2103,6 @@ function botoesCaixa(c) {
     else if (c.meuPedido === 'pendente') b.push('<span class="selo xml-pendente">Aguardando autorização</span>');
     else b.push('<button class="btn btn-claro btn-mini" data-cx-pedir>Pedir para editar</button>', c.meuPedido === 'recusado' ? '<span class="selo devolvido">Pedido recusado</span>' : '');
   }
-  if (c.podeAssumir) b.push('<button class="btn btn-claro btn-mini" data-cx-assumir>Assumir</button>');
   return b.join(' ');
 }
 
@@ -2145,7 +2144,6 @@ async function telaRemessa() {
     if (b.hasAttribute('data-cx-etiqueta')) verEtiqueta(c);
     try {
       if (b.hasAttribute('data-cx-editar')) formCaixa(await acaoCaixa(c, 'abrir'), carregar);
-      if (b.hasAttribute('data-cx-assumir') && confirm(`A caixa ${numCaixa(c.numero)} está com ${c.dono}. Assumir para você? Os dados dela continuam.`)) formCaixa(await acaoCaixa(c, 'assumir'), carregar);
     } catch (e2) { await carregar(); throw e2; }
     if (b.hasAttribute('data-cx-soltar')) {
       if (c.aberta && (c.convenios.length || c.itens.length) && !confirm(`Liberar a caixa ${numCaixa(c.numero)}? O que você preencheu se perde.`)) return;
