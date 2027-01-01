@@ -1940,7 +1940,7 @@ function etiquetaCaixa(c) {
   const celulas = Array.from({ length: 96 }, (_, i) => c.itens[i] || '');
   const linhas = Array.from({ length: 16 }, (_, l) => `<tr>${celulas.slice(l * 6, l * 6 + 6).map((x) => `<td${x.length > 11 ? ' class="longo"' : ''}>${esc(x)}</td>`).join('')}</tr>`).join('');
   return `<div class="etiqueta">
-    <div class="et-topo"><img src="/static/faturamento/logo-faturale.png" alt="Faturale"><b>${esc(c.unidade)}</b><img src="/static/faturamento/logo-opty.png" alt="Opty"></div>
+    <div class="et-topo"><img src="/static/faturamento/logo-faturale.png" alt="Faturale"><b class="${c.unidades.join(' / ').length > 18 ? 'pequena' : c.unidades.join(' / ').length > 6 ? 'media' : ''}">${esc(c.unidades.join(' / '))}</b><img src="/static/faturamento/logo-opty.png" alt="Opty"></div>
     <div class="et-linha"><span>SETOR:</span><b>FATURAMENTO</b></div>
     <div class="et-convenio ${letraConvenios(convs.length)}">${esc(convs)}</div>
     <div class="et-mes">${mesCaixa(c.competencia)}</div>
@@ -1968,6 +1968,39 @@ function verEtiqueta(c) {
 // A caixa aberta fica no login de quem abriu. Ao sair: "segurar" = continua com a pessoa; senão é liberada.
 const acaoCaixa = (c, acao, dados = {}) => api(`/api/caixas/${c.id}`, { method: 'PUT', corpo: { acao, ...dados } });
 
+// Um campo por valor, com "+" para abrir outro. Enter também abre; colar vários números de uma vez já separa em campos.
+function camposMais(caixa, valores, { rotulo, max, limite, lista = [], numero = false, aoMudar }) {
+  const id = `lista-${rotulo.toLowerCase()}-cx`;
+  caixa.classList.add('campos-mais');
+  caixa.innerHTML = `<button type="button" class="btn btn-claro btn-mini cm-mais" title="Adicionar ${rotulo.toLowerCase()}">+ ${rotulo}</button>${lista.length ? `<datalist id="${id}">${lista.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`;
+  const mais = $('.cm-mais', caixa);
+  const campos = () => $$('input', caixa);
+  const arrumar = () => { mais.disabled = campos().length >= limite; $$('.cm-tira', caixa).forEach((b) => b.classList.toggle('oculto', campos().length === 1)); };
+  const criar = (valor = '') => {
+    if (campos().length >= limite) { avisar(`Dá para colocar até ${limite}.`, true); return null; }
+    const d = document.createElement('span');
+    d.className = 'cm-campo';
+    d.innerHTML = `<input maxlength="${max}" autocomplete="off" aria-label="${rotulo}" placeholder="${rotulo}" ${lista.length ? `list="${id}"` : ''} value="${esc(valor)}"><button type="button" class="cm-tira" title="Tirar">×</button>`;
+    mais.before(d);
+    arrumar();
+    return $('input', d);
+  };
+  const outro = () => { const vazio = campos().find((i) => !i.value.trim()); (vazio || criar())?.focus(); };
+  (valores.length ? valores : ['']).forEach((v) => criar(v));
+  mais.addEventListener('click', outro);
+  caixa.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); if (e.target.value.trim()) outro(); } });
+  caixa.addEventListener('click', (e) => { const b = e.target.closest('.cm-tira'); if (b) { b.parentElement.remove(); arrumar(); aoMudar(); } });
+  if (numero) caixa.addEventListener('paste', (e) => {
+    const partes = (e.clipboardData?.getData('text') || '').split(/[\s,;]+/).filter(Boolean);
+    if (!e.target.matches('input') || partes.length < 2) return;
+    e.preventDefault();
+    e.target.value = partes.shift().slice(0, max);
+    for (const p of partes) if (!criar(p)) break;
+    aoMudar();
+  });
+  return { valores: () => campos().map((i) => i.value.trim()).filter(Boolean) };
+}
+
 function formCaixa(inicial, depois) {
   let c = inicial;
   let escolhidos = c.convenios.map((x) => ({ ...x }));
@@ -1979,16 +2012,16 @@ function formCaixa(inicial, depois) {
     <div class="campo"><label>Convênios na caixa <small class="apagado">(quantos quiser)</small></label><div id="cx-convs"></div><select id="cx-add"></select></div>
     <div class="grade">
       <div class="campo"><label>Mês</label><input name="competencia" type="month" required value="${esc(c.competencia)}"></div>
-      <div class="campo"><label>Unidade</label><input name="unidade" maxlength="20" value="${esc(c.unidade)}" required></div>
+      <div class="campo"><label>Unidade</label><div id="cx-unidades"></div></div>
     </div>
     <div class="campo"><label>Lotes e protocolos na caixa <small class="apagado">(opcional, até 96)</small></label>
-      <textarea name="itens" rows="6" placeholder="Cole ou digite os números, separados por espaço, vírgula ou linha">${esc(c.itens.join('\n'))}</textarea>
-      <small class="apagado">Só números de lote ou protocolo, sem nome de paciente. Em branco, a etiqueta sai com os quadros vazios para escrever à mão.</small></div>
+      <div id="cx-itens"></div>
+      <small class="apagado">Clique em + ou aperte Enter para abrir outro. Só números, sem nome de paciente. Em branco, a etiqueta sai com os quadros vazios para escrever à mão.</small></div>
     <div class="rodape"><button type="button" class="btn btn-claro" id="cx-sair">Sair</button><button class="btn btn-primario">${c.aberta ? 'Finalizar caixa' : 'Salvar'}</button></div></form>`,
   (el, fechar) => {
     const f = $('form', el);
     const segura = () => f.segurar.value === '1';
-    const dados = () => ({ convenioIds: escolhidos.map((x) => x.id), competencia: f.competencia.value, unidade: f.unidade.value, itens: f.itens.value });
+    const dados = () => ({ convenioIds: escolhidos.map((x) => x.id), competencia: f.competencia.value, unidades: unidades.valores(), itens: itens.valores().join('\n') });
     const ajuda = () => {
       $('#cx-ajuda', el).textContent = segura() ? 'Ao sair, ela continua com você, com o que já preencheu, até finalizar.' : 'Ao sair, ela é liberada para outra pessoa.';
       $('#cx-sair', el).textContent = segura() ? 'Guardar e sair' : 'Sair e liberar';
@@ -2034,6 +2067,8 @@ function formCaixa(inicial, depois) {
         await depois();
       } finally { saindo = false; }
     });
+    const unidades = camposMais($('#cx-unidades', el), c.unidades, { rotulo: 'Unidade', max: 20, limite: 8, lista: ['HOB', 'ISOB', 'HOG', 'INBOL'], aoMudar });
+    const itens = camposMais($('#cx-itens', el), c.itens, { rotulo: 'Lote', max: 20, limite: 96, numero: true, aoMudar });
     ajuda();
     desenhar();
     el.addEventListener('mousedown', (e) => { if (e.target === el) { e.stopImmediatePropagation(); sair(); } }, true); // clicar fora = sair
@@ -2097,7 +2132,7 @@ async function telaRemessa() {
     if (minha !== vez || !caixa) return;
     lista = r.caixas;
     caixa.innerHTML = lista.length ? `<div class="tabela-caixa"><table><thead><tr><th>Caixa</th><th>Convênios</th><th>Mês</th><th>Unidade</th><th>Lotes e protocolos</th><th>Criada</th><th></th></tr></thead><tbody>
-      ${lista.map((c) => `<tr data-cx="${c.id}" class="${c.cancelada ? 'cx-cancelada' : ''}"><td><b>${numCaixa(c.numero)}</b> ${situacaoCaixa(c)}</td><td>${esc(nomesCaixa(c)) || '<span class="apagado">em preenchimento</span>'}</td><td>${mesCaixa(c.competencia)}</td><td>${esc(c.unidade)}</td>
+      ${lista.map((c) => `<tr data-cx="${c.id}" class="${c.cancelada ? 'cx-cancelada' : ''}"><td><b>${numCaixa(c.numero)}</b> ${situacaoCaixa(c)}</td><td>${esc(nomesCaixa(c)) || '<span class="apagado">em preenchimento</span>'}</td><td>${mesCaixa(c.competencia)}</td><td>${esc(c.unidades.join(' / '))}</td>
         <td>${c.itens.length ? `<span title="${esc(c.itens.join(', '))}">${c.itens.length} · ${esc(c.itens.slice(0, 3).join(', '))}${c.itens.length > 3 ? '…' : ''}</span>` : '<span class="apagado">em branco</span>'}</td>
         <td><small>${dataHora(c.criadoEm)}${c.criadoPor ? `<br>${esc(c.criadoPor)}` : ''}</small></td>
         <td>${botoesCaixa(c)}</td></tr>`).join('')}</tbody></table></div>

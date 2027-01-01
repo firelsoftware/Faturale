@@ -2334,7 +2334,7 @@ CAIXA_MINUTOS = 30  # sem sinal da tela por esse tempo (computador desligado, po
 
 
 def caixa_json(c, u):
-    return {'id': c.id, 'numero': c.numero, 'unidade': c.unidade,
+    return {'id': c.id, 'numero': c.numero, 'unidades': c.unidade.split(' / '),
             'convenios': [{'id': l.convenio_id, 'nome': l.convenio.nome} for l in c.ligacoes.all()],
             'competencia': c.competencia.strftime('%Y-%m'), 'itens': c.itens.split('\n') if c.itens else [],
             'cancelada': c.cancelada, 'aberta': c.aberta, 'segurar': c.segurar, 'minha': bool(c.dono_id) and c.dono_id == u.id,
@@ -2358,8 +2358,12 @@ def aplicar_caixa(c, d, rascunho=False):
         if not m:
             raise ValueError('Informe o mês e o ano.')
         c.competencia = date(int(m[1]), int(m[2]), 1)
-    if 'unidade' in d:
-        c.unidade = str(d['unidade'] or '').strip().upper()[:20] or 'HOB'
+    if 'unidades' in d:
+        lista = d['unidades'] if isinstance(d['unidades'], list) else []
+        nomes = list(dict.fromkeys(n for n in (re.sub(r'[\s/]+', ' ', str(x or '')).strip().upper()[:20] for x in lista) if n))
+        if len(' / '.join(nomes)) > 120:
+            raise ValueError('Unidades demais para a etiqueta. Use nomes mais curtos.')
+        c.unidade = ' / '.join(nomes) or 'HOB'
     if 'itens' in d:
         itens = list(dict.fromkeys(x for x in re.split(r'[\s,;]+', str(d['itens'] or '')) if x))
         for x in itens:  # só número de lote ou protocolo: nome de paciente não entra na etiqueta

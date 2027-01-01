@@ -132,7 +132,10 @@ class CaixasTests(TestCase):
         self.assertEqual([x['nome'] for x in a['convenios']], ['Cassi', 'Bradesco'])
         for q in ('cassi', 'bradesco'):
             self.assertEqual([len(x['convenios']) for x in self.lista(q)], [2])
-        self.assertEqual(len(self.acao(a, 'finalizar', unidade='ISOB').json()['convenios']), 2)
+        self.assertEqual(len(self.acao(a, 'finalizar', unidades=['isob', ' HOB ', '', 'hob']).json()['convenios']), 2)
+        self.assertEqual(self.lista()[0]['unidades'], ['ISOB', 'HOB'])
+        self.assertEqual(self.acao(a, 'finalizar', unidades=[]).json()['unidades'], ['HOB'])
+        self.assertEqual(self.acao(a, 'finalizar', unidades=[str(i) * 20 for i in range(8)]).status_code, 400)
         self.assertEqual(self.acao(a, 'finalizar', convenioIds=[]).status_code, 400)
         self.assertEqual([x['nome'] for x in self.acao(a, 'finalizar', convenioIds=[self.c.id]).json()['convenios']], ['Bradesco'])
         with self.assertRaises(ProtectedError):

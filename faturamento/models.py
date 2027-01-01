@@ -432,7 +432,7 @@ class Caixa(models.Model):
     MAX_ITENS = 96  # a etiqueta tem 6 colunas x 16 linhas
 
     numero = models.PositiveIntegerField('número', unique=True, editable=False)
-    unidade = models.CharField(max_length=20, default='HOB')
+    unidade = models.CharField(max_length=120, default='HOB')  # mais de uma: separadas por ' / '
     convenios = models.ManyToManyField(Convenio, through='CaixaConvenio', related_name='caixas')
     competencia = models.DateField('competência')  # sempre dia 1
     itens = models.TextField('lotes e protocolos', blank=True)  # um por linha
