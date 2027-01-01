@@ -1464,6 +1464,15 @@ def alertas(request):
         if abertas:
             lista.insert(0, {'nivel': 'atencao', 'aba': 'convenios', 'titulo': f'{len(abertas)} dúvida(s) sobre convênios para responder',
                              'itens': sorted({d.convenio.nome for d in abertas})})
+    from .models import PedidoEdicaoCaixa
+    pedidos = PedidoEdicaoCaixa.objects.select_related('caixa', 'usuario')
+    if autoriza_edicao_caixa(u):
+        pend = [f'caixa {p.caixa.numero:04d} ({p.usuario.nome})' for p in pedidos.filter(situacao='pendente')]
+        if pend:
+            lista.insert(0, {'nivel': 'atencao', 'aba': 'remessa', 'titulo': f'{len(pend)} pedido(s) para editar caixa', 'itens': pend})
+    liberadas = [f'caixa {p.caixa.numero:04d}' for p in pedidos.filter(usuario=u, situacao='autorizado')]
+    if liberadas:
+        lista.insert(0, {'nivel': 'info', 'aba': 'remessa', 'titulo': 'Edição de caixa autorizada', 'itens': liberadas})
     return JsonResponse({'hoje': iso(agora), 'alertas': lista})
 
 
@@ -1483,7 +1492,9 @@ def versao(request):
     marca = lambda d: f"{d['n']}-{d['m'].timestamp() if d['m'] else 0}"
     dv = DuvidaConvenio.objects.aggregate(n=Count('id'), r=Count('id', filter=~Q(resposta='')))
     pend = Usuario.objects.filter(aguardando_liberacao=True).count()
-    return JsonResponse({'versao': f"{marca(l)}|{marca(e)}|{marca(c)}|{dv['n']}-{dv['r']}|{pend}"})
+    from .models import PedidoEdicaoCaixa
+    pc = PedidoEdicaoCaixa.objects.aggregate(n=Count('id'), r=Count('decidido_em'))
+    return JsonResponse({'versao': f"{marca(l)}|{marca(e)}|{marca(c)}|{dv['n']}-{dv['r']}|{pend}|{pc['n']}-{pc['r']}"})
 
 
 # ---------- Mensagens entre a equipe ----------
@@ -2333,12 +2344,28 @@ def pop_passo_imagem(request, pk):
 CAIXA_MINUTOS = 30  # sem sinal da tela por esse tempo (computador desligado, por exemplo), a não segurada é liberada
 
 
+def autoriza_edicao_caixa(u):
+    """Só a coordenação autoriza a edição de caixa finalizada (e edita sem pedir)."""
+    return u.perfil == 'coordenadora'
+
+
+def pode_editar_caixa(c, u):
+    return c.aberta or autoriza_edicao_caixa(u) or c.pedidos_edicao.filter(usuario=u, situacao='autorizado').exists()
+
+
 def caixa_json(c, u):
-    return {'id': c.id, 'numero': c.numero, 'unidades': c.unidade.split(' / '),
+    pedidos = list(c.pedidos_edicao.all())  # em ordem: o último é o mais novo
+    meu = next((p for p in reversed(pedidos) if p.usuario_id == u.id), None)
+    autoriza = autoriza_edicao_caixa(u)
+    pode = c.aberta or autoriza or bool(meu and meu.situacao == 'autorizado')
+    return {'id': c.id, 'numero': c.numero, 'unidade': c.unidade, 'unidades': re.split(r'\s*/\s*', c.unidade),
             'convenios': [{'id': l.convenio_id, 'nome': l.convenio.nome} for l in c.ligacoes.all()],
             'competencia': c.competencia.strftime('%Y-%m'), 'itens': c.itens.split('\n') if c.itens else [],
             'cancelada': c.cancelada, 'aberta': c.aberta, 'segurar': c.segurar, 'minha': bool(c.dono_id) and c.dono_id == u.id,
-            'dono': c.dono.nome if c.dono else None, 'podeAssumir': bool(c.dono_id) and c.dono_id != u.id and u.pode('usuarios'), 'criadoPor': c.criado_por.nome if c.criado_por else None, 'criadoEm': iso(c.criado_em)}
+            'dono': c.dono.nome if c.dono else None,
+            'podeEditar': pode, 'podeRetirar': autoriza and bool(c.itens) and not c.cancelada, 'meuPedido': meu.situacao if meu else None,
+            'pedidos': [{'id': p.id, 'quem': p.usuario.nome, 'motivo': p.motivo, 'em': iso(p.criado_em)} for p in pedidos if p.situacao == 'pendente'] if autoriza else [],
+            'criadoPor': c.criado_por.nome if c.criado_por else None, 'criadoEm': iso(c.criado_em)}
 
 
 def aplicar_caixa(c, d, rascunho=False):
@@ -2358,9 +2385,10 @@ def aplicar_caixa(c, d, rascunho=False):
         if not m:
             raise ValueError('Informe o mês e o ano.')
         c.competencia = date(int(m[1]), int(m[2]), 1)
-    if 'unidades' in d:
-        lista = d['unidades'] if isinstance(d['unidades'], list) else []
-        nomes = list(dict.fromkeys(n for n in (re.sub(r'[\s/]+', ' ', str(x or '')).strip().upper()[:20] for x in lista) if n))
+    if 'unidades' in d or 'unidade' in d:  # 'unidade' (texto) vem de tela aberta antes dos campos com +
+        lista = d['unidades'] if isinstance(d.get('unidades'), list) else [d.get('unidade')]
+        partes = (p for x in lista for p in re.split(r'[/,;]+', str(x or '').upper()))
+        nomes = list(dict.fromkeys(n for n in (re.sub(r'\s+', ' ', p).strip(' .-')[:20] for p in partes) if n))  # "HOB," vira "HOB"
         if len(' / '.join(nomes)) > 120:
             raise ValueError('Unidades demais para a etiqueta. Use nomes mais curtos.')
         c.unidade = ' / '.join(nomes) or 'HOB'
@@ -2418,7 +2446,7 @@ def caixas(request):
     u = request.user
     liberar_caixas_paradas()
     if request.method == 'GET':
-        qs = Caixa.objects.select_related('criado_por', 'dono').prefetch_related('ligacoes__convenio')
+        qs = Caixa.objects.select_related('criado_por', 'dono').prefetch_related('ligacoes__convenio', 'pedidos_edicao__usuario')
         busca = request.GET.get('busca', '').strip()[:60]
         if busca:
             filtro = Q(pk__in=CaixaConvenio.objects.filter(convenio__nome__icontains=busca).values('caixa')) | Q(itens__icontains=busca)
@@ -2429,6 +2457,8 @@ def caixas(request):
                 filtro |= Q(competencia=date(int(m[2]), int(m[1]), 1))
             qs = qs.filter(filtro)
         minhas = [] if busca else list(qs.filter(dono=u))
+        if not busca and autoriza_edicao_caixa(u):  # quem autoriza vê os pedidos primeiro
+            minhas += [c for c in qs.filter(pedidos_edicao__situacao='pendente').distinct() if c not in minhas]
         return JsonResponse({'caixas': [caixa_json(c, u) for c in minhas + [c for c in qs[:200] if c not in minhas]], 'total': qs.count()})
     c = Caixa(criado_por=u, atualizado_por=u, dono=u, aberta=True, competencia=timezone.localdate().replace(day=1))
     for _ in range(8):  # duas pessoas ao mesmo tempo: o banco recusa o número repetido e tenta o seguinte
@@ -2446,11 +2476,12 @@ def caixas(request):
 
 @api('remessa', ('PUT',))
 def caixa(request, pk):
-    """acao: abrir (pegar para mim), manter (sinal da tela), guardar, finalizar, soltar, assumir (gestão e TI), cancelar."""
-    from .models import Caixa
+    """acao: abrir (pegar para mim), manter (sinal da tela), guardar, finalizar, soltar,
+    pedir (autorização para editar a finalizada), autorizar, recusar e retirar lotes (coordenação). Ninguém assume a caixa de outra pessoa: só quem está com ela libera."""
+    from .models import Caixa, PedidoEdicaoCaixa, RetiradaCaixa
     d, u = request.dados, request.user
     acao = d.get('acao')
-    if acao not in ('abrir', 'manter', 'guardar', 'finalizar', 'soltar', 'assumir', 'cancelar'):
+    if acao not in ('abrir', 'manter', 'guardar', 'finalizar', 'soltar', 'pedir', 'autorizar', 'recusar', 'retirar'):
         return erro('Ação inválida.')
     if acao != 'manter':
         liberar_caixas_paradas()
@@ -2460,10 +2491,44 @@ def caixa(request, pk):
             return JsonResponse({'perdida': True}) if acao in ('manter', 'guardar', 'finalizar', 'soltar') else erro('Essa caixa foi liberada. Atualize a lista.', 404)
         if c.cancelada:
             return erro('Esta caixa foi cancelada e não muda mais.')
-        if acao == 'assumir':
-            if not u.pode('usuarios'):
-                return erro('Só gestão e TI assumem a caixa de outra pessoa.', 403)
-        elif c.dono_id and c.dono_id != u.id:
+        if acao == 'pedir':
+            motivo = ' '.join(str(d.get('motivo') or '').split())[:300]
+            if c.aberta:
+                return erro('Esta caixa ainda não foi finalizada: não precisa de autorização.')
+            if pode_editar_caixa(c, u):
+                return erro('Você já pode editar esta caixa. Atualize a lista.')
+            if len(motivo) < 3:
+                return erro('Diga o que precisa mudar na caixa.')
+            if c.pedidos_edicao.filter(usuario=u, situacao='pendente').exists():
+                return erro('Seu pedido já foi enviado. Aguarde a autorização.')
+            PedidoEdicaoCaixa.objects.create(caixa=c, usuario=u, motivo=motivo)
+            return JsonResponse(caixa_json(c, u))
+        if acao in ('autorizar', 'recusar'):
+            if not autoriza_edicao_caixa(u):
+                return erro('Só a coordenação autoriza a edição.', 403)
+            p = c.pedidos_edicao.filter(pk=d.get('pedido') if isinstance(d.get('pedido'), int) else 0, situacao='pendente').first()
+            if not p:
+                return erro('Este pedido já foi respondido. Atualize a lista.', 409)
+            p.situacao = 'autorizado' if acao == 'autorizar' else 'recusado'
+            p.decidido_por, p.decidido_em = u, timezone.now()
+            p.save()
+            return JsonResponse(caixa_json(c, u))
+        if acao == 'retirar':  # vale para a caixa de qualquer pessoa; ela continua com quem está
+            if not autoriza_edicao_caixa(u):
+                return erro('Só a coordenação retira lotes da caixa.', 403)
+            pedidos = d.get('itens') if isinstance(d.get('itens'), list) else []
+            atuais = c.itens.split('\n') if c.itens else []
+            sai = [i for i in atuais if i in pedidos]
+            if not sai:
+                return erro('Escolha pelo menos um lote que esteja na caixa.')
+            c.itens = '\n'.join(i for i in atuais if i not in sai)
+            c.save(update_fields=['itens'])  # não conta como sinal da tela de quem está com a caixa
+            RetiradaCaixa.objects.create(caixa=c, itens='\n'.join(sai), por=u)
+            return JsonResponse(caixa_json(c, u))
+        # Finalizada: quem ainda não está com ela só entra com autorização (o botão some na tela, mas a trava é aqui)
+        if acao != 'soltar' and c.dono_id != u.id and not c.dono_id and not pode_editar_caixa(c, u):
+            return erro('Esta caixa já foi finalizada. Peça autorização à coordenação para editar.', 403)
+        if c.dono_id and c.dono_id != u.id:
             return erro(f'A caixa {c.numero} está com {c.dono.nome}.', 409)
         repetidos = []
         if acao == 'soltar':
@@ -2471,15 +2536,16 @@ def caixa(request, pk):
                 c.delete()
                 return JsonResponse({'ok': True, 'liberada': True})
             c.dono, c.segurar = None, False
-        elif acao == 'cancelar':
-            if c.aberta:
-                return erro('Esta caixa ainda não foi finalizada: é só liberar.')
-            c.cancelada, c.dono, c.segurar = True, None, False
         else:
             c.dono = u
             if acao in ('guardar', 'finalizar'):
                 try:
+                    antes = set(c.itens.split('\n'))
                     gravar_convenios(c, aplicar_caixa(c, d, rascunho=c.aberta and acao == 'guardar'))
+                    if not autoriza_edicao_caixa(u):  # tela aberta com os dados antigos não devolve o que foi retirado
+                        fora = {i for r in c.retiradas.all() for i in r.itens.split('\n')} & (set(c.itens.split('\n')) - antes)
+                        if fora:
+                            raise ValueError(f'A coordenação retirou desta caixa: {", ".join(sorted(fora)[:5])}. Apague da lista para salvar.')
                     if acao == 'finalizar' and not c.ligacoes.exists():
                         raise ValueError('Escolha pelo menos um convênio.')
                 except ValueError as e:
@@ -2489,6 +2555,7 @@ def caixa(request, pk):
                     c.segurar = d.get('segurar') is True
                 else:
                     c.aberta, c.dono, c.segurar = False, None, False
+                    c.pedidos_edicao.filter(usuario=u, situacao='autorizado').update(situacao='usado')  # vale uma edição
                     repetidos = itens_em_outras_caixas(c)
         if acao != 'manter':
             c.atualizado_por = u

@@ -620,7 +620,7 @@ async function buscarNovas() {
 // ---------- Tempo real ----------
 // A cada 10 s pergunta ao servidor se algo mudou (lote lançado, conferido, XML enviado, entrega marcada).
 // Telas de acompanhamento se redesenham sozinhas; nas de trabalho (Faturamento, Gestão) aparece "Atualizar".
-const AUTO = ['minha', 'producao', 'coordenacao', 'diretoria', 'xml', 'calendario'];
+const AUTO = ['minha', 'producao', 'coordenacao', 'diretoria', 'xml', 'calendario', 'remessa'];
 const vivo = { versao: null, pendente: false };
 const horaAgora = () => new Date().toLocaleTimeString('pt-BR');
 function mostrarVivo(texto, comBotao = false) {
@@ -670,7 +670,7 @@ async function carregarAlertas() {
   $('#alertas').innerHTML = visiveis.map((a) => `<div class="alerta ${a.nivel}" data-chave="${esc(chaveAlerta(a, r.hoje))}">
       <span class="alerta-icone">${a.nivel === 'urgente' ? '!' : a.nivel === 'atencao' ? '⏰' : 'ℹ'}</span>
       <div><b>${esc(a.titulo)}</b><span>${a.itens.slice(0, 10).map(esc).join(', ')}${a.itens.length > 10 ? ` e mais ${a.itens.length - 10}` : ''}</span></div>
-      ${a.aba ? `<button class="btn btn-claro btn-mini" data-ir="${a.aba}">${{ calendario: 'Ver calendário', convenios: 'Ver convênios' }[a.aba] || (/cadastr/.test(a.titulo) ? (/aguardando/.test(a.titulo) ? 'Liberar' : 'Ver usuários') : 'Ver lotes')}</button>` : ''}
+      ${a.aba ? `<button class="btn btn-claro btn-mini" data-ir="${a.aba}">${{ calendario: 'Ver calendário', convenios: 'Ver convênios', remessa: 'Ver caixas' }[a.aba] || (/cadastr/.test(a.titulo) ? (/aguardando/.test(a.titulo) ? 'Liberar' : 'Ver usuários') : 'Ver lotes')}</button>` : ''}
       <button class="fechar-alerta" title="Esconder até amanhã" data-fechar-alerta>×</button></div>`).join('');
   // Bolinha vermelha na aba Calendário quando há algo para hoje
   $('[data-aba=calendario]')?.classList.toggle('com-alerta', r.alertas.some((a) => a.nivel === 'urgente'));
@@ -1938,9 +1938,9 @@ const letraConvenios = (n) => (n <= 70 ? '' : n <= 180 ? 'media' : n <= 500 ? 'p
 function etiquetaCaixa(c) {
   const convs = nomesCaixa(c).toUpperCase();
   const celulas = Array.from({ length: 96 }, (_, i) => c.itens[i] || '');
-  const linhas = Array.from({ length: 16 }, (_, l) => `<tr>${celulas.slice(l * 6, l * 6 + 6).map((x) => `<td${x.length > 11 ? ' class="longo"' : ''}>${esc(x)}</td>`).join('')}</tr>`).join('');
+  const linhas = Array.from({ length: 16 }, (_, l) => `<tr>${celulas.slice(l * 6, l * 6 + 6).map((x) => `<td${x.length > 11 ? ' class="longo"' : x.length > 6 ? ' class="medio"' : ''}>${esc(x)}</td>`).join('')}</tr>`).join('');
   return `<div class="etiqueta">
-    <div class="et-topo"><img src="/static/faturamento/logo-faturale.png" alt="Faturale"><b class="${c.unidades.join(' / ').length > 18 ? 'pequena' : c.unidades.join(' / ').length > 6 ? 'media' : ''}">${esc(c.unidades.join(' / '))}</b><img src="/static/faturamento/logo-opty.png" alt="Opty"></div>
+    <div class="et-topo"><img src="/static/faturamento/logo-faturale.png" alt="Faturale"><b class="${c.unidades.join(' / ').length > 36 ? 'pequena' : c.unidades.join(' / ').length > 9 ? 'longa' : ''}">${esc(c.unidades.join(' / '))}</b><img src="/static/faturamento/logo-opty.png" alt="Opty"></div>
     <div class="et-linha"><span>SETOR:</span><b>FATURAMENTO</b></div>
     <div class="et-convenio ${letraConvenios(convs.length)}">${esc(convs)}</div>
     <div class="et-mes">${mesCaixa(c.competencia)}</div>
@@ -2107,13 +2107,60 @@ function situacaoCaixa(c) {
   return '';
 }
 
+// Quem autoriza (coordenação) vê os pedidos em cima da lista
+const pedidosCaixa = (lista) => {
+  const p = lista.flatMap((c) => c.pedidos.map((x) => ({ ...x, c })));
+  return p.length ? `<div class="cartao"><h2>Pedidos para editar caixa</h2><div class="tabela-caixa"><table><thead><tr><th>Caixa</th><th>Quem pediu</th><th>O que quer mudar</th><th>Quando</th><th></th></tr></thead><tbody>
+    ${p.map((x) => `<tr data-cx="${x.c.id}" data-pedido="${x.id}"><td><b>${numCaixa(x.c.numero)}</b></td><td>${esc(x.quem)}</td><td>${esc(x.motivo)}</td><td><small>${dataHora(x.em)}</small></td>
+      <td><button class="btn btn-primario btn-mini" data-cx-autorizar>Autorizar</button> <button class="btn btn-claro btn-mini" data-cx-recusar>Recusar</button></td></tr>`).join('')}</tbody></table></div></div>` : '';
+};
+
+// Só a coordenação: tira lotes da caixa de qualquer pessoa (ex.: alguém foi desligado e outra pessoa refaz em caixa nova)
+function retirarLotes(c, depois) {
+  modal(`<h2>Retirar lotes da caixa ${numCaixa(c.numero)}</h2><form>
+    <p class="apagado">${c.dono ? `A caixa está com ${esc(c.dono)} e continua com essa pessoa. ` : ''}Marque o que sai da caixa. Depois, os lotes podem entrar em outra caixa.</p>
+    <label class="cx-todos"><input type="checkbox" data-todos> <b>Marcar todos (${c.itens.length})</b></label>
+    <div class="cx-retirar">${c.itens.map((i) => `<label><input type="checkbox" name="item" value="${esc(i)}"> ${esc(i)}</label>`).join('')}</div>
+    <div class="rodape"><button type="button" class="btn btn-claro" data-fechar>Fechar</button><button class="btn btn-primario">Retirar</button></div></form>`,
+  (el, fechar) => {
+    const f = $('form', el);
+    $('[data-todos]', el).addEventListener('change', (e) => $$('[name=item]', el).forEach((x) => { x.checked = e.target.checked; }));
+    f.addEventListener('submit', tentar(async (e) => {
+      e.preventDefault();
+      const itens = $$('[name=item]', el).filter((x) => x.checked).map((x) => x.value);
+      if (!itens.length) throw new Error('Marque pelo menos um lote.');
+      if (!confirm(`Retirar ${itens.length} lote(s) da caixa ${numCaixa(c.numero)}?`)) return;
+      const b = $('.btn-primario', el);
+      b.disabled = true;
+      try { await acaoCaixa(c, 'retirar', { itens }); fechar(); avisar(`${itens.length} lote(s) retirado(s) da caixa ${numCaixa(c.numero)}.`); await depois(); } finally { b.disabled = false; }
+    }));
+  });
+}
+
+function pedirEdicao(c, depois) {
+  modal(`<h2>Editar a caixa ${numCaixa(c.numero)}</h2><form>
+    <p class="apagado">Esta caixa já foi finalizada. O pedido vai para a coordenação autorizar.</p>
+    <div class="campo"><label>O que precisa mudar?</label><textarea name="motivo" rows="3" maxlength="300" required placeholder="Ex.: corrigir a unidade, incluir um lote. Não coloque nome de paciente."></textarea></div>
+    <div class="rodape"><button type="button" class="btn btn-claro" data-fechar>Fechar</button><button class="btn btn-primario">Enviar pedido</button></div></form>`,
+  (el, fechar) => $('form', el).addEventListener('submit', tentar(async (e) => {
+    e.preventDefault();
+    const b = $('.btn-primario', el);
+    b.disabled = true;
+    try { await acaoCaixa(c, 'pedir', { motivo: e.target.motivo.value }); fechar(); avisar('Pedido enviado para a coordenação.'); await depois(); } finally { b.disabled = false; }
+  })));
+}
+
 function botoesCaixa(c) {
   if (c.cancelada) return '';
   const b = [];
   if (c.minha) b.push('<button class="btn btn-primario btn-mini" data-cx-editar>Continuar</button>', '<button class="btn btn-claro btn-mini" data-cx-soltar>Liberar</button>');
   if (!c.aberta) b.push('<button class="btn btn-claro btn-mini" data-cx-etiqueta>Etiqueta</button>');
-  if (!c.dono) b.push('<button class="btn btn-claro btn-mini" data-cx-editar>Editar</button>', '<button class="btn btn-claro btn-mini" data-cx-cancelar>Cancelar</button>');
-  if (c.podeAssumir) b.push('<button class="btn btn-claro btn-mini" data-cx-assumir>Assumir</button>');
+  if (!c.dono) {
+    if (c.podeEditar) b.push('<button class="btn btn-claro btn-mini" data-cx-editar>Editar</button>');
+    else if (c.meuPedido === 'pendente') b.push('<span class="selo xml-pendente">Aguardando autorização</span>');
+    else b.push('<button class="btn btn-claro btn-mini" data-cx-pedir>Pedir para editar</button>', c.meuPedido === 'recusado' ? '<span class="selo devolvido">Pedido recusado</span>' : '');
+  }
+  if (c.podeRetirar) b.push('<button class="btn btn-claro btn-mini" data-cx-retirar>Retirar lotes</button>');
   return b.join(' ');
 }
 
@@ -2123,6 +2170,7 @@ async function telaRemessa() {
       <button class="btn btn-primario" id="cx-nova">Nova caixa</button></div>
     <div class="subabas"><button class="ativa">Caixas</button></div>
     <div class="cartao"><div class="campo"><input id="cx-busca" type="search" value="${esc(s.busca)}" placeholder="Buscar por número da caixa, convênio, lote, protocolo ou mês (12-2026)"></div><div id="cx-lista"></div></div>`;
+  $('.subabas').insertAdjacentHTML('afterend', '<div id="cx-pedidos"></div>');
   let lista = [];
   let vez = 0;
   const carregar = async () => {
@@ -2131,6 +2179,7 @@ async function telaRemessa() {
     const caixa = $('#cx-lista');
     if (minha !== vez || !caixa) return;
     lista = r.caixas;
+    if (!s.busca) $('#cx-pedidos').innerHTML = pedidosCaixa(lista);
     caixa.innerHTML = lista.length ? `<div class="tabela-caixa"><table><thead><tr><th>Caixa</th><th>Convênios</th><th>Mês</th><th>Unidade</th><th>Lotes e protocolos</th><th>Criada</th><th></th></tr></thead><tbody>
       ${lista.map((c) => `<tr data-cx="${c.id}" class="${c.cancelada ? 'cx-cancelada' : ''}"><td><b>${numCaixa(c.numero)}</b> ${situacaoCaixa(c)}</td><td>${esc(nomesCaixa(c)) || '<span class="apagado">em preenchimento</span>'}</td><td>${mesCaixa(c.competencia)}</td><td>${esc(c.unidades.join(' / '))}</td>
         <td>${c.itens.length ? `<span title="${esc(c.itens.join(', '))}">${c.itens.length} · ${esc(c.itens.slice(0, 3).join(', '))}${c.itens.length > 3 ? '…' : ''}</span>` : '<span class="apagado">em branco</span>'}</td>
@@ -2153,17 +2202,24 @@ async function telaRemessa() {
     if (b.hasAttribute('data-cx-etiqueta')) verEtiqueta(c);
     try {
       if (b.hasAttribute('data-cx-editar')) formCaixa(await acaoCaixa(c, 'abrir'), carregar);
-      if (b.hasAttribute('data-cx-assumir') && confirm(`A caixa ${numCaixa(c.numero)} está com ${c.dono}. Assumir para você? Os dados dela continuam.`)) formCaixa(await acaoCaixa(c, 'assumir'), carregar);
     } catch (e2) { await carregar(); throw e2; }
     if (b.hasAttribute('data-cx-soltar')) {
       if (c.aberta && (c.convenios.length || c.itens.length) && !confirm(`Liberar a caixa ${numCaixa(c.numero)}? O que você preencheu se perde.`)) return;
       await acaoCaixa(c, 'soltar'); avisar(`Caixa ${numCaixa(c.numero)} liberada.`); await carregar();
     }
-    if (b.hasAttribute('data-cx-cancelar')) {
-      if (!confirm(`Cancelar a caixa ${numCaixa(c.numero)}? O número não volta a ser usado e não dá para desfazer.`)) return;
-      await acaoCaixa(c, 'cancelar');
-      avisar('Caixa cancelada.'); await carregar();
-    }
+    if (b.hasAttribute('data-cx-pedir')) pedirEdicao(c, carregar);
+    if (b.hasAttribute('data-cx-retirar')) retirarLotes(c, carregar);
+  }));
+  $('#cx-pedidos').addEventListener('click', tentar(async (e) => {
+    const b = e.target.closest('[data-cx-autorizar],[data-cx-recusar]');
+    if (!b) return;
+    const linha = b.closest('[data-pedido]');
+    const ok = b.hasAttribute('data-cx-autorizar');
+    b.disabled = true;
+    try {
+      await acaoCaixa({ id: Number(linha.dataset.cx) }, ok ? 'autorizar' : 'recusar', { pedido: Number(linha.dataset.pedido) });
+      avisar(ok ? 'Edição autorizada.' : 'Pedido recusado.');
+    } finally { await carregar(); carregarAlertas(); }
   }));
   await carregar();
 }

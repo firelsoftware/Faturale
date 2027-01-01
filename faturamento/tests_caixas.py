@@ -15,6 +15,7 @@ class CaixasTests(TestCase):
     def setUpTestData(cls):
         novo = lambda n, p: Usuario.objects.create_user(n, password='x', perfil=p, trocar_senha=False, first_name=n.title())
         cls.ana, cls.bia, cls.ti = novo('ana', 'faturista'), novo('bia', 'faturista'), novo('tito', 'ti')
+        cls.thalita, cls.larissa = novo('thalita', 'coordenadora'), novo('larissa', 'supervisora')
         cls.c = Convenio.objects.create(nome='Bradesco')
         cls.d = Convenio.objects.create(nome='Cassi')
 
@@ -41,7 +42,8 @@ class CaixasTests(TestCase):
     def test_numero_comeca_em_2500_e_nunca_repete(self):
         a, b = self.pronta(numero=7), self.pronta()
         self.assertEqual((a['numero'], b['numero'], a['aberta'], a['dono']), (2500, 2501, False, None))
-        self.assertTrue(self.acao(b, 'cancelar').json()['cancelada'])
+        self.assertEqual(self.acao(b, 'cancelar').status_code, 400)  # não existe mais cancelar
+        Caixa.objects.filter(pk=b['id']).update(cancelada=True)  # cancelada antiga
         self.assertEqual(self.pronta()['numero'], 2502)  # o número da cancelada não volta
         self.assertEqual(self.acao(b, 'abrir').status_code, 400)
         with self.assertRaises(ValueError):
@@ -64,10 +66,9 @@ class CaixasTests(TestCase):
         self.assertTrue(a['minha'] and a['aberta'])
         self.client.force_login(self.bia)
         vista = self.lista()[0]
-        self.assertEqual((vista['dono'], vista['minha'], vista['podeAssumir']), ('Ana', False, False))
-        for acao in ('abrir', 'manter', 'guardar', 'finalizar', 'soltar', 'cancelar'):
+        self.assertEqual((vista['dono'], vista['minha']), ('Ana', False))
+        for acao in ('abrir', 'manter', 'guardar', 'finalizar', 'soltar'):
             self.assertEqual(self.acao(a, acao, convenioIds=[self.c.id]).status_code, 409, acao)
-        self.assertEqual(self.acao(a, 'assumir').status_code, 403)
         self.assertEqual(self.abrir()['numero'], 2501)
 
     def test_nao_segurar_libera_e_o_numero_volta(self):
@@ -96,8 +97,71 @@ class CaixasTests(TestCase):
         self.assertEqual(len(self.lista()), 1)
         self.assertGreater(Caixa.objects.get().atualizado_em, timezone.now() - timedelta(minutes=1))
 
+    def como(self, u):
+        self.client.force_login(u)
+
+    def autorizar(self, cx, quem=None):
+        quem = quem or self.ana
+        self.como(quem)
+        self.assertEqual(self.acao(cx, 'pedir', motivo='corrigir a unidade').status_code, 200)
+        self.como(self.thalita)
+        p = next(c for c in self.lista() if c['id'] == cx['id'])['pedidos'][-1]
+        self.assertEqual(self.acao(cx, 'autorizar', pedido=p['id']).status_code, 200)
+        self.como(quem)
+
+    def test_editar_finalizada_so_com_autorizacao(self):
+        a = self.pronta(itens='1')
+        self.assertFalse(self.lista()[0]['podeEditar'])
+        for u in (self.ana, self.ti, self.larissa):
+            self.como(u)
+            for acao in ('abrir', 'manter', 'guardar', 'finalizar'):
+                self.assertEqual(self.acao(a, acao, itens='9').status_code, 403, (u, acao))
+        self.assertEqual(Caixa.objects.get().itens, '1')
+        self.assertIsNone(Caixa.objects.get().dono)
+        self.como(self.ana)
+        self.assertEqual(self.acao(a, 'pedir', motivo=' ').status_code, 400)
+        self.assertEqual(self.acao(a, 'pedir', motivo='trocar lote').json()['meuPedido'], 'pendente')
+        self.assertEqual(self.acao(a, 'pedir', motivo='de novo').status_code, 400)
+        self.assertEqual(self.acao(a, 'abrir').status_code, 403)
+        p = Caixa.objects.get().pedidos_edicao.get()
+        for u in (self.ana, self.ti, self.larissa):  # nem quem pediu, nem TI, nem supervisão
+            self.como(u)
+            self.assertEqual(self.acao(a, 'autorizar', pedido=p.id).status_code, 403)
+            self.assertEqual(self.lista()[0]['pedidos'], [])
+        self.como(self.thalita)
+        self.assertIn('1 pedido(s) para editar caixa', [x['titulo'] for x in self.client.get('/api/alertas').json()['alertas']])
+        self.assertEqual(self.lista()[0]['pedidos'][0]['motivo'], 'trocar lote')
+        self.assertEqual(self.acao(a, 'autorizar', pedido='x').status_code, 409)
+        self.acao(a, 'autorizar', pedido=p.id)
+        self.assertEqual(self.acao(a, 'recusar', pedido=p.id).status_code, 409)
+        self.como(self.bia)
+        self.assertEqual(self.acao(a, 'abrir').status_code, 403)  # vale só para quem pediu
+        self.como(self.ana)
+        self.assertIn('Edição de caixa autorizada', [x['titulo'] for x in self.client.get('/api/alertas').json()['alertas']])
+        self.assertEqual(self.acao(a, 'abrir').status_code, 200)
+        self.assertEqual(self.acao(a, 'finalizar', itens='2').json()['itens'], ['2'])
+        self.assertEqual(self.acao(a, 'abrir').status_code, 403)  # vale uma edição
+
+    def test_pedido_recusado_pode_pedir_de_novo(self):
+        a = self.pronta()
+        self.acao(a, 'pedir', motivo='trocar')
+        self.como(self.thalita)
+        self.acao(a, 'recusar', pedido=self.lista()[0]['pedidos'][0]['id'])
+        self.como(self.ana)
+        self.assertEqual((self.lista()[0]['meuPedido'], self.acao(a, 'abrir').status_code), ('recusado', 403))
+        self.autorizar(a)
+        self.assertEqual(self.acao(a, 'abrir').status_code, 200)
+
+    def test_coordenacao_edita_sem_pedir(self):
+        a = self.pronta()
+        self.como(self.thalita)
+        self.assertTrue(self.lista()[0]['podeEditar'])
+        self.assertEqual(self.acao(a, 'abrir').status_code, 200)
+        self.assertEqual(self.acao(a, 'finalizar', unidade='ISOB').json()['unidade'], 'ISOB')
+
     def test_editar_finalizada(self):
         a = self.pronta(itens='1 2')
+        self.autorizar(a)
         self.assertTrue(self.acao(a, 'abrir').json()['minha'])
         self.client.force_login(self.bia)
         self.assertEqual(self.acao(a, 'abrir').status_code, 409)
@@ -109,14 +173,36 @@ class CaixasTests(TestCase):
         livre = self.lista()[0]  # parada: fica livre, mas não some
         self.assertEqual((livre['numero'], livre['dono'], livre['itens']), (2500, None, ['1', '2']))
 
-    def test_gestao_assume_sem_perder_dados(self):
+    def test_ninguem_assume_caixa_de_outra_pessoa(self):
         a = self.abrir()
         self.acao(a, 'guardar', segurar=True, convenioIds=[self.d.id], itens='99')
-        self.client.force_login(self.ti)
-        r = self.acao(a, 'assumir').json()
-        self.assertEqual((r['minha'], r['itens'], r['convenios'][0]['nome']), (True, ['99'], 'Cassi'))
-        self.client.force_login(self.ana)
-        self.assertEqual(self.acao(a, 'guardar', itens='1').status_code, 409)
+        for u in (self.bia, self.ti, self.larissa, self.thalita):
+            self.como(u)
+            self.assertEqual(self.acao(a, 'assumir').status_code, 400)
+            self.assertEqual(self.acao(a, 'abrir').status_code, 409)
+        c = Caixa.objects.get()
+        self.assertEqual((c.dono, c.itens), (self.ana, '99'))
+
+    def test_so_a_coordenacao_retira_lotes(self):
+        a = self.abrir()  # caixa segurada por alguém que saiu
+        self.acao(a, 'guardar', segurar=True, convenioIds=[self.d.id], itens='1 2 3')
+        for u in (self.ana, self.bia, self.ti, self.larissa):
+            self.como(u)
+            self.assertFalse(self.lista()[0]['podeRetirar'])
+            self.assertEqual(self.acao(a, 'retirar', itens=['1']).status_code, 403)
+        self.como(self.thalita)
+        self.assertTrue(self.lista()[0]['podeRetirar'])
+        for ruim in ([], ['9'], 'x', None):
+            self.assertEqual(self.acao(a, 'retirar', itens=ruim).status_code, 400)
+        self.assertEqual(self.acao(a, 'retirar', itens=['1', '3', '9']).json()['itens'], ['2'])
+        c = Caixa.objects.get()
+        self.assertEqual((c.dono, c.segurar, c.retiradas.get().itens, c.retiradas.get().por), (self.ana, True, '1\n3', self.thalita))
+        self.como(self.ana)  # tela antiga não devolve o que saiu
+        self.assertEqual(self.acao(a, 'guardar', segurar=True, itens='1 2 3').status_code, 400)
+        self.assertEqual(Caixa.objects.get().itens, '2')
+        self.assertEqual(self.acao(a, 'guardar', segurar=True, itens='2 4').status_code, 200)
+        self.como(self.bia)  # a outra pessoa refaz em caixa nova, sem aviso de repetido
+        self.assertEqual(self.pronta(itens='1 3')['repetidos'], [])
 
     def test_itens(self):
         self.assertEqual(self.pronta(itens='1000010207, 373457\n373457')['itens'], ['1000010207', '373457'])
@@ -127,11 +213,16 @@ class CaixasTests(TestCase):
         self.assertEqual(Caixa.objects.get(pk=a['id']).ligacoes.count(), 0)
         self.assertEqual(len(self.pronta(itens=' '.join(str(i) for i in range(96)))['itens']), 96)
 
+    def test_unidade_sem_pontuacao_sobrando(self):
+        for digitado, fica in (('hob,', 'HOB'), ('HOB/', 'HOB'), ('hob/isob', 'HOB / ISOB'), (' , ', 'HOB')):
+            self.assertEqual(self.pronta(unidade=digitado)['unidade'], fica)
+
     def test_varios_convenios(self):
         a = self.pronta(convenioIds=[self.d.id, self.c.id, self.d.id])
         self.assertEqual([x['nome'] for x in a['convenios']], ['Cassi', 'Bradesco'])
         for q in ('cassi', 'bradesco'):
             self.assertEqual([len(x['convenios']) for x in self.lista(q)], [2])
+        self.como(self.thalita)
         self.assertEqual(len(self.acao(a, 'finalizar', unidades=['isob', ' HOB ', '', 'hob']).json()['convenios']), 2)
         self.assertEqual(self.lista()[0]['unidades'], ['ISOB', 'HOB'])
         self.assertEqual(self.acao(a, 'finalizar', unidades=[]).json()['unidades'], ['HOB'])
