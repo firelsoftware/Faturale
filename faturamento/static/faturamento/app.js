@@ -1735,7 +1735,9 @@ function verPop(c) {
     <div class="rodape"><button class="btn btn-claro" data-fechar>Fechar</button></div>`, (el) => $('.modal', el).classList.toggle('pop-largo', !!c.pop_passos?.length))).catch((e) => avisar(e.message, true));
 }
 
-const passosPop = (c) => (c.pop_passos?.length ? `<h3 class="passos-titulo">Passo a passo</h3><ol class="passos">${c.pop_passos.map((p, i) => `<li>
+const baixarPassos = (c) => `<a class="btn btn-claro btn-mini" href="/api/convenios/${c.id}/passos/pdf" download>Baixar PDF</a>`;
+
+const passosPop = (c) => (c.pop_passos?.length ? `<div class="passos-topo"><h3 class="passos-titulo">Passo a passo</h3>${baixarPassos(c)}</div><ol class="passos">${c.pop_passos.map((p, i) => `<li>
     <div class="passo-cab"><span class="passo-n">${i + 1}</span><div>${p.titulo ? `<b>${esc(p.titulo)}</b>` : ''}${p.texto ? `<p>${textoPop(p.texto)}</p>` : ''}</div></div>
     ${p.imagem ? `<a href="/api/pop/passos/${p.id}/imagem" target="_blank" rel="noopener" title="Abrir a imagem maior"><img loading="lazy" src="/api/pop/passos/${p.id}/imagem" alt="Passo ${i + 1}${p.titulo ? `: ${esc(p.titulo)}` : ''}"></a>` : ''}</li>`).join('')}</ol>` : '');
 
@@ -1845,7 +1847,7 @@ function telaPop() {
           <header><b>${esc(c.nome)}</b><span class="acoes">${podeEditar ? '<button class="btn btn-claro btn-mini" data-editar-pop>Editar POP</button>' : ''}${podeImportar ? ' <button class="btn btn-claro btn-mini" data-editar-passos>Passo a passo</button>' : ''}</span></header>
           <div class="tags">${popTags(c) || '<span class="tag vazio">Sem POP</span>'}${ehDiario(c) ? '<span class="tag prazo">Diário</span>' : ''}</div>
           ${c.pop ? `<div class="pop-texto curto">${textoPop(c.pop)}</div>` : ''}
-          ${c.pop || c.pop_passos?.length ? `<button class="link-faq" data-ver-pop>Ver tudo${c.pop_passos?.length ? ` · passo a passo com ${c.pop_passos.length} etapa(s)` : ''}</button>` : ''}
+          ${c.pop || c.pop_passos?.length ? `<button class="link-faq" data-ver-pop>Ver tudo${c.pop_passos?.length ? ` · passo a passo com ${c.pop_passos.length} etapa(s)` : ''}</button>` : ''}${c.pop_passos?.length ? ` ${baixarPassos(c)}` : ''}
           <footer><span>Portal: ${c.prazo_texto ? esc(c.prazo_texto) : '—'}${vaiHoje(c) ? ' <span class="selo conferido">aberto hoje</span>' : ''}</span></footer>
         </article>`).join('') || '<div class="vazio">Nenhum convênio nesse filtro.</div>'}</div>
     </div></div>`;

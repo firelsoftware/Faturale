@@ -2310,6 +2310,18 @@ def pop_passos(request, pk):
     return JsonResponse(passo_json(p))
 
 
+@api(None)
+def pop_passos_pdf(request, pk):
+    import io
+    from .passo_pdf import passo_a_passo_pdf
+    c = Convenio.objects.filter(pk=pk).first()
+    passos = list(c.passos.all()) if c else []
+    if not passos:
+        return erro('Este convênio ainda não tem passo a passo.', 404)
+    dados = passo_a_passo_pdf(c, passos, timezone.localdate())
+    return FileResponse(io.BytesIO(dados), as_attachment=True, filename=nome_seguro(re.sub(r'[/\\]', '-', f'Passo a passo - {c.nome}.pdf')), content_type='application/pdf')
+
+
 @api(None, ('POST', 'DELETE'))
 def pop_passo(request, pk):
     from .models import PopPasso

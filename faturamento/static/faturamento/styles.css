@@ -877,6 +877,7 @@ p.pt-pendente { display: block; padding: 8px 10px; font-size: 13.5px; }
 .pop-oculto { font-size: 11px; background: #eef1f6; color: var(--texto-2); border-radius: 6px; padding: 1px 6px; }
 .modal.pop-largo { max-width: 860px; }
 .passos-titulo { font-size: 15px; margin: 18px 0 10px; }
+.passos-topo { display: flex; justify-content: space-between; align-items: center; gap: 10px; } .passos-topo .passos-titulo { border-top: 0; padding-top: 0; } .conv-card > a.btn { align-self: flex-start; }
 .passos { list-style: none; margin: 0; padding: 0; display: grid; gap: 20px; }
 .passo-cab { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 8px; }
 .passo-cab p { margin: 2px 0 0; font-size: 13.5px; line-height: 1.5; }

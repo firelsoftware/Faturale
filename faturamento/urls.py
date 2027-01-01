@@ -39,6 +39,7 @@ urlpatterns = [
     path('api/pop/ler', v.pop_ler),
     path('api/pop/gravar', v.pop_gravar),
     path('api/convenios/<int:pk>/passos', v.pop_passos),
+    path('api/convenios/<int:pk>/passos/pdf', v.pop_passos_pdf),
     path('api/pop/passos/<int:pk>', v.pop_passo),
     path('api/pop/passos/<int:pk>/imagem', v.pop_passo_imagem),
     path('api/lotes', v.lotes),

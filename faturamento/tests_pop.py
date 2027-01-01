@@ -178,3 +178,29 @@ class PopPassosTests(TestCase):
         pub = self.client.get('/api/publico/convenios')
         if pub.status_code == 200:
             self.assertEqual(next(x for x in pub.json() if x['id'] == self.c.id)['pop_passos'], [])
+
+    def test_baixar_pdf(self):
+        from PIL import Image
+        from pypdf import PdfReader
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        Convenio.objects.filter(pk=self.c.pk).update(nome='Casec/Codevasf <b>')
+        self.client.force_login(self.fat)
+        self.assertEqual(self.client.get(self.url + '/pdf').status_code, 404)  # sem passos
+        self.client.force_login(self.ti)
+        foto = io.BytesIO()
+        Image.new('RGBA', (2400, 5000), (0, 90, 200, 120)).save(foto, 'PNG')  # transparente e mais alta que a página
+        self.novo(titulo='Clique → em <Anexar> & "OK"', texto='Portal https://exemplo.com.br/a?b=1&c=2\nSegunda 😀', imagem=SimpleUploadedFile('a.png', foto.getvalue()))
+        self.novo(texto='só texto ' * 220)
+        self.novo(titulo='Estragada', imagem=self.arq())  # PNG que não abre não derruba o PDF
+        self.client.force_login(self.fat)  # quem vê o POP também baixa
+        r = self.client.get(self.url + '/pdf')
+        self.assertEqual((r.status_code, r['Content-Type']), (200, 'application/pdf'))
+        self.assertIn('attachment', r['Content-Disposition'])
+        self.assertIn('Passo a passo - Casec-Codevasf', r['Content-Disposition'])
+        pdf = PdfReader(io.BytesIO(b''.join(r.streaming_content)))
+        texto = ' '.join(' '.join(p.extract_text() for p in pdf.pages).split())
+        for t in ('Casec/Codevasf <b>', '1. Clique -> em <Anexar> & "OK"', 'Segunda', 'Passo 2', '3. Estragada', f'Página 1 de {len(pdf.pages)}'):
+            self.assertIn(t, texto)
+        self.assertEqual(sum(len(p.images) for p in pdf.pages), 2)  # o logotipo e a imagem do passo
+        self.client.logout()
+        self.assertEqual(self.client.get(self.url + '/pdf').status_code, 401)
