@@ -2164,9 +2164,17 @@ function botoesCaixa(c) {
   return b.join(' ');
 }
 
+// Dev e coordenação veem todas as caixas e de quem são (a trava é no servidor)
+const veTodasCaixas = () => ['ti', 'coordenadora'].includes(estado.usuario.perfil);
+// O lote procurado vem na frente, em negrito
+const lotesCaixa = (c, busca) => {
+  const achou = (i) => busca && i.toLowerCase().includes(busca.toLowerCase());
+  return [...c.itens.filter(achou), ...c.itens.filter((i) => !achou(i))].slice(0, 3).map((i) => (achou(i) ? `<b>${esc(i)}</b>` : esc(i))).join(', ');
+};
+
 async function telaRemessa() {
   const s = estadoCaixas;
-  $('#conteudo').innerHTML = `<div class="topo"><div><h1>Remessa</h1><p>Caixas do arquivo: ao abrir, a caixa recebe um número único e fica no seu login até você finalizar ou liberar.</p></div>
+  $('#conteudo').innerHTML = `<div class="topo"><div><h1>Remessa</h1><p>Caixas do arquivo: ao abrir, a caixa recebe um número único e fica no seu login até você finalizar ou liberar. ${veTodasCaixas() ? 'Você vê as caixas de todos.' : 'Aqui aparecem só as suas.'}</p></div>
       <button class="btn btn-primario" id="cx-nova">Nova caixa</button></div>
     <div class="subabas"><button class="ativa">Caixas</button></div>
     <div class="cartao"><div class="campo"><input id="cx-busca" type="search" value="${esc(s.busca)}" placeholder="Buscar por número da caixa, convênio, lote, protocolo ou mês (12-2026)"></div><div id="cx-lista"></div></div>`;
@@ -2182,11 +2190,11 @@ async function telaRemessa() {
     if (!s.busca) $('#cx-pedidos').innerHTML = pedidosCaixa(lista);
     caixa.innerHTML = lista.length ? `<div class="tabela-caixa"><table><thead><tr><th>Caixa</th><th>Convênios</th><th>Mês</th><th>Unidade</th><th>Lotes e protocolos</th><th>Criada</th><th></th></tr></thead><tbody>
       ${lista.map((c) => `<tr data-cx="${c.id}" class="${c.cancelada ? 'cx-cancelada' : ''}"><td><b>${numCaixa(c.numero)}</b> ${situacaoCaixa(c)}</td><td>${esc(nomesCaixa(c)) || '<span class="apagado">em preenchimento</span>'}</td><td>${mesCaixa(c.competencia)}</td><td>${esc(c.unidades.join(' / '))}</td>
-        <td>${c.itens.length ? `<span title="${esc(c.itens.join(', '))}">${c.itens.length} · ${esc(c.itens.slice(0, 3).join(', '))}${c.itens.length > 3 ? '…' : ''}</span>` : '<span class="apagado">em branco</span>'}</td>
-        <td><small>${dataHora(c.criadoEm)}${c.criadoPor ? `<br>${esc(c.criadoPor)}` : ''}</small></td>
+        <td>${c.itens.length ? `<span title="${esc(c.itens.join(', '))}">${c.itens.length} · ${lotesCaixa(c, s.busca)}${c.itens.length > 3 ? '…' : ''}</span>` : '<span class="apagado">em branco</span>'}</td>
+        <td><small>${dataHora(c.criadoEm)}${c.fechadaPor ? `<br>Fechada por <b>${esc(c.fechadaPor)}</b>${c.fechadaEm ? `<br>em ${dataHora(c.fechadaEm)}` : ''}` : c.criadoPor ? `<br>${esc(c.criadoPor)}` : ''}</small></td>
         <td>${botoesCaixa(c)}</td></tr>`).join('')}</tbody></table></div>
       ${r.total > lista.length ? `<p class="apagado">Mostrando ${lista.length} de ${r.total}. Use a busca para achar as outras.</p>` : ''}`
-      : `<div class="vazio">${s.busca ? 'Nenhuma caixa encontrada.' : 'Nenhuma caixa ainda. A primeira será a 2500.'}</div>`;
+      : `<div class="vazio">${s.busca ? (veTodasCaixas() ? 'Nenhuma caixa encontrada.' : 'Nenhuma caixa sua com essa busca. Para saber de outra caixa, fale com a coordenação.') : (veTodasCaixas() ? 'Nenhuma caixa ainda.' : 'Você ainda não tem caixa. Clique em Nova caixa.')}</div>`;
   };
   $('#cx-nova').addEventListener('click', tentar(async () => {
     const b = $('#cx-nova');

@@ -2349,6 +2349,19 @@ def autoriza_edicao_caixa(u):
     return u.perfil == 'coordenadora'
 
 
+def ve_quem_fechou_caixa(u):
+    """Só o Dev (TI) e a coordenação sabem de quem é cada caixa. Os outros veem só o que é deles."""
+    return u.perfil in ('ti', 'coordenadora')
+
+
+def caixas_de(u):
+    """As caixas que a pessoa pode ver: todas para Dev e coordenação; para os outros, só as que abriu, fechou, está mexendo ou pediu para editar."""
+    from .models import Caixa, PedidoEdicaoCaixa
+    if ve_quem_fechou_caixa(u):
+        return Caixa.objects.all()
+    return Caixa.objects.filter(Q(criado_por=u) | Q(fechada_por=u) | Q(dono=u) | Q(pk__in=PedidoEdicaoCaixa.objects.filter(usuario=u).values('caixa')))
+
+
 def pode_editar_caixa(c, u):
     return c.aberta or autoriza_edicao_caixa(u) or c.pedidos_edicao.filter(usuario=u, situacao='autorizado').exists()
 
@@ -2358,14 +2371,17 @@ def caixa_json(c, u):
     meu = next((p for p in reversed(pedidos) if p.usuario_id == u.id), None)
     autoriza = autoriza_edicao_caixa(u)
     pode = c.aberta or autoriza or bool(meu and meu.situacao == 'autorizado')
+    ve = ve_quem_fechou_caixa(u)
+    nome = lambda p: None if not p else p.nome if ve else 'Você' if p.id == u.id else None
     return {'id': c.id, 'numero': c.numero, 'unidade': c.unidade, 'unidades': re.split(r'\s*/\s*', c.unidade),
             'convenios': [{'id': l.convenio_id, 'nome': l.convenio.nome} for l in c.ligacoes.all()],
             'competencia': c.competencia.strftime('%Y-%m'), 'itens': c.itens.split('\n') if c.itens else [],
             'cancelada': c.cancelada, 'aberta': c.aberta, 'segurar': c.segurar, 'minha': bool(c.dono_id) and c.dono_id == u.id,
-            'dono': c.dono.nome if c.dono else None,
+            'dono': c.dono and (nome(c.dono) or 'outra pessoa'),
             'podeEditar': pode, 'podeRetirar': autoriza and bool(c.itens) and not c.cancelada, 'meuPedido': meu.situacao if meu else None,
             'pedidos': [{'id': p.id, 'quem': p.usuario.nome, 'motivo': p.motivo, 'em': iso(p.criado_em)} for p in pedidos if p.situacao == 'pendente'] if autoriza else [],
-            'criadoPor': c.criado_por.nome if c.criado_por else None, 'criadoEm': iso(c.criado_em)}
+            'criadoPor': nome(c.criado_por), 'criadoEm': iso(c.criado_em),
+            'fechadaPor': nome(c.fechada_por), 'fechadaEm': iso(c.fechada_em) if ve and c.fechada_em else None}
 
 
 def aplicar_caixa(c, d, rascunho=False):
@@ -2446,7 +2462,7 @@ def caixas(request):
     u = request.user
     liberar_caixas_paradas()
     if request.method == 'GET':
-        qs = Caixa.objects.select_related('criado_por', 'dono').prefetch_related('ligacoes__convenio', 'pedidos_edicao__usuario')
+        qs = caixas_de(u).select_related('criado_por', 'dono', 'fechada_por').prefetch_related('ligacoes__convenio', 'pedidos_edicao__usuario')
         busca = request.GET.get('busca', '').strip()[:60]
         if busca:
             filtro = Q(pk__in=CaixaConvenio.objects.filter(convenio__nome__icontains=busca).values('caixa')) | Q(itens__icontains=busca)
@@ -2491,6 +2507,8 @@ def caixa(request, pk):
             return JsonResponse({'perdida': True}) if acao in ('manter', 'guardar', 'finalizar', 'soltar') else erro('Essa caixa foi liberada. Atualize a lista.', 404)
         if c.cancelada:
             return erro('Esta caixa foi cancelada e não muda mais.')
+        if acao not in ('autorizar', 'recusar', 'retirar') and not caixas_de(u).filter(pk=c.pk).exists():  # essas três já são só da coordenação
+            return erro('Esta caixa não é sua. Fale com a coordenação.', 409 if c.dono_id else 403)
         if acao == 'pedir':
             motivo = ' '.join(str(d.get('motivo') or '').split())[:300]
             if c.aberta:
@@ -2529,7 +2547,7 @@ def caixa(request, pk):
         if acao != 'soltar' and c.dono_id != u.id and not c.dono_id and not pode_editar_caixa(c, u):
             return erro('Esta caixa já foi finalizada. Peça autorização à coordenação para editar.', 403)
         if c.dono_id and c.dono_id != u.id:
-            return erro(f'A caixa {c.numero} está com {c.dono.nome}.', 409)
+            return erro(f'A caixa {c.numero} está com {c.dono.nome if ve_quem_fechou_caixa(u) else "outra pessoa"}.', 409)
         repetidos = []
         if acao == 'soltar':
             if c.aberta:
@@ -2554,6 +2572,8 @@ def caixa(request, pk):
                 if acao == 'guardar':
                     c.segurar = d.get('segurar') is True
                 else:
+                    if c.aberta:
+                        c.fechada_por, c.fechada_em = u, timezone.now()
                     c.aberta, c.dono, c.segurar = False, None, False
                     c.pedidos_edicao.filter(usuario=u, situacao='autorizado').update(situacao='usado')  # vale uma edição
                     repetidos = itens_em_outras_caixas(c)

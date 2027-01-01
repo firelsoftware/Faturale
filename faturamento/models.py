@@ -441,6 +441,8 @@ class Caixa(models.Model):
     aberta = models.BooleanField('ainda não finalizada', default=False)
     dono = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')  # quem está mexendo
     segurar = models.BooleanField(default=False)
+    fechada_por = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')  # quem finalizou (editar depois não muda)
+    fechada_em = models.DateTimeField(null=True, blank=True)
     criado_por = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')
     criado_em = models.DateTimeField(default=timezone.now)
     atualizado_por = models.ForeignKey(Usuario, models.SET_NULL, null=True, blank=True, related_name='+')

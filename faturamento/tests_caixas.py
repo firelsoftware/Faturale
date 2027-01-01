@@ -65,8 +65,7 @@ class CaixasTests(TestCase):
         a = self.abrir()
         self.assertTrue(a['minha'] and a['aberta'])
         self.client.force_login(self.bia)
-        vista = self.lista()[0]
-        self.assertEqual((vista['dono'], vista['minha']), ('Ana', False))
+        self.assertEqual(self.lista(), [])  # cada um vê só as próprias caixas
         for acao in ('abrir', 'manter', 'guardar', 'finalizar', 'soltar'):
             self.assertEqual(self.acao(a, acao, convenioIds=[self.c.id]).status_code, 409, acao)
         self.assertEqual(self.abrir()['numero'], 2501)
@@ -127,7 +126,7 @@ class CaixasTests(TestCase):
         for u in (self.ana, self.ti, self.larissa):  # nem quem pediu, nem TI, nem supervisão
             self.como(u)
             self.assertEqual(self.acao(a, 'autorizar', pedido=p.id).status_code, 403)
-            self.assertEqual(self.lista()[0]['pedidos'], [])
+            self.assertFalse([c for c in self.lista() if c['pedidos']])
         self.como(self.thalita)
         self.assertIn('1 pedido(s) para editar caixa', [x['titulo'] for x in self.client.get('/api/alertas').json()['alertas']])
         self.assertEqual(self.lista()[0]['pedidos'][0]['motivo'], 'trocar lote')
@@ -188,7 +187,7 @@ class CaixasTests(TestCase):
         self.acao(a, 'guardar', segurar=True, convenioIds=[self.d.id], itens='1 2 3')
         for u in (self.ana, self.bia, self.ti, self.larissa):
             self.como(u)
-            self.assertFalse(self.lista()[0]['podeRetirar'])
+            self.assertFalse([c for c in self.lista() if c['podeRetirar']])
             self.assertEqual(self.acao(a, 'retirar', itens=['1']).status_code, 403)
         self.como(self.thalita)
         self.assertTrue(self.lista()[0]['podeRetirar'])
@@ -212,6 +211,28 @@ class CaixasTests(TestCase):
             self.assertEqual(self.acao(a, 'finalizar', convenioIds=[self.c.id], itens=ruim).status_code, 400)
         self.assertEqual(Caixa.objects.get(pk=a['id']).ligacoes.count(), 0)
         self.assertEqual(len(self.pronta(itens=' '.join(str(i) for i in range(96)))['itens']), 96)
+
+    def test_quem_fechou_so_dev_e_coordenacao(self):
+        a = self.pronta(itens='77')  # fechada pela Ana
+        b = self.abrir()  # com a Ana
+        self.assertEqual(self.lista()[-1]['fechadaPor'], 'Você')
+        for u in (self.bia, self.larissa):
+            self.como(u)
+            r = self.client.get('/api/caixas')
+            self.assertNotIn('Ana', r.content.decode())
+            self.assertEqual((r.json()['caixas'], r.json()['total'], self.lista('77')), ([], 0, []))
+            for cx, acao in ((a, 'pedir'), (a, 'abrir'), (a, 'manter'), (b, 'abrir'), (b, 'guardar')):
+                resposta = self.acao(cx, acao, motivo='ver a caixa')
+                self.assertIn(resposta.status_code, (403, 409))
+                self.assertNotIn('Ana', resposta.content.decode())
+                self.assertNotIn('77', resposta.content.decode())
+        for u in (self.ti, self.thalita):
+            self.como(u)
+            fechada = self.lista('77')[0]
+            self.assertEqual(fechada['fechadaPor'], 'Ana')
+            self.assertTrue(fechada['fechadaEm'])
+            self.assertEqual(self.lista()[0]['dono'], 'Ana')
+        self.assertEqual(self.acao(a, 'finalizar', itens='78').json()['fechadaPor'], 'Ana')  # editar não troca quem fechou
 
     def test_unidade_sem_pontuacao_sobrando(self):
         for digitado, fica in (('hob,', 'HOB'), ('HOB/', 'HOB'), ('hob/isob', 'HOB / ISOB'), (' , ', 'HOB')):
