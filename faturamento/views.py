@@ -2374,6 +2374,37 @@ def caixas_de(u):
     return Caixa.objects.filter(Q(criado_por=u) | Q(fechada_por=u) | Q(dono=u) | Q(pk__in=PedidoEdicaoCaixa.objects.filter(usuario=u).values('caixa')))
 
 
+def filtrar_caixas(qs, q, u):
+    """Filtros da lista: período (dia em que a caixa foi criada), convênio, unidade, situação e, só para quem vê todas, a pessoa."""
+    from .models import CaixaConvenio, PedidoEdicaoCaixa
+    de, ate = para_data(q.get('de')), para_data(q.get('ate'))
+    numero = lambda k: int(q[k]) if re.fullmatch(r'[0-9]{1,9}', q.get(k, '')) else None
+    if de:
+        qs = qs.filter(criado_em__date__gte=de)
+    if ate:
+        qs = qs.filter(criado_em__date__lte=ate)
+    if numero('convenio'):
+        qs = qs.filter(pk__in=CaixaConvenio.objects.filter(convenio=numero('convenio')).values('caixa'))
+    if q.get('unidade'):  # pelo nome inteiro: "HOB" não traz "ISOB"
+        qs = qs.filter(unidade__iregex=r'(^|/)\s*' + re.escape(q['unidade'][:20]) + r'[\s,;.]*(/|$)')
+    if q.get('situacao') in ('aberta', 'finalizada'):
+        qs = qs.filter(aberta=q['situacao'] == 'aberta', cancelada=False)
+    elif q.get('situacao') == 'pedido' and autoriza_edicao_caixa(u):
+        qs = qs.filter(pk__in=PedidoEdicaoCaixa.objects.filter(situacao='pendente').values('caixa'))
+    if numero('pessoa') and ve_quem_fechou_caixa(u):  # de quem é a caixa: quem fechou ou, se ainda aberta, quem abriu
+        qs = qs.filter(Q(fechada_por=numero('pessoa')) | Q(fechada_por=None, criado_por=numero('pessoa')))
+    return qs
+
+
+def opcoes_filtro_caixas(u):
+    todas = caixas_de(u)
+    unidades = {n.strip(' ,;.') for t in todas.values_list('unidade', flat=True).distinct() for n in t.split('/')} - {''}
+    pessoas = set()
+    if ve_quem_fechou_caixa(u):
+        pessoas = {f or c for f, c in todas.values_list('fechada_por', 'criado_por').distinct()} - {None}
+    return {'unidades': sorted(unidades), 'pessoas': sorted(({'id': p.id, 'nome': p.nome} for p in Usuario.objects.filter(pk__in=pessoas)), key=lambda x: x['nome'].lower())}
+
+
 def pode_editar_caixa(c, u):
     return c.aberta or autoriza_edicao_caixa(u) or c.pedidos_edicao.filter(usuario=u, situacao='autorizado').exists()
 
@@ -2474,7 +2505,7 @@ def caixas(request):
     u = request.user
     liberar_caixas_paradas()
     if request.method == 'GET':
-        qs = caixas_de(u).select_related('criado_por', 'dono', 'fechada_por').prefetch_related('ligacoes__convenio', 'pedidos_edicao__usuario')
+        qs = base = caixas_de(u).select_related('criado_por', 'dono', 'fechada_por').prefetch_related('ligacoes__convenio', 'pedidos_edicao__usuario')
         busca = request.GET.get('busca', '').strip()[:60]
         if busca:
             filtro = Q(pk__in=CaixaConvenio.objects.filter(convenio__nome__icontains=busca).values('caixa')) | Q(itens__icontains=busca)
@@ -2484,10 +2515,17 @@ def caixas(request):
             if m:
                 filtro |= Q(competencia=date(int(m[2]), int(m[1]), 1))
             qs = qs.filter(filtro)
-        minhas = [] if busca else list(qs.filter(dono=u))
-        if not busca and autoriza_edicao_caixa(u):  # quem autoriza vê os pedidos primeiro
-            minhas += [c for c in qs.filter(pedidos_edicao__situacao='pendente').distinct() if c not in minhas]
-        return JsonResponse({'caixas': [caixa_json(c, u) for c in minhas + [c for c in qs[:200] if c not in minhas]], 'total': qs.count()})
+        com_pedido = []  # o quadro de pedidos mostra todos, mesmo com a lista filtrada
+        if autoriza_edicao_caixa(u):
+            com_pedido = list(base.filter(pedidos_edicao__situacao='pendente').distinct())
+        qs = filtrar_caixas(qs, request.GET, u)
+        filtrada = bool(busca) or any(request.GET.get(k) for k in ('de', 'ate', 'convenio', 'unidade', 'situacao', 'pessoa'))
+        minhas = [] if filtrada else list(qs.filter(dono=u))
+        if not filtrada:
+            minhas += [c for c in com_pedido if c not in minhas]
+        itens = list(qs.values_list('itens', flat=True))
+        return JsonResponse({'caixas': [caixa_json(c, u) for c in minhas + [c for c in qs[:200] if c not in minhas]], 'total': len(itens),
+                             'lotes': sum(len(t.split('\n')) for t in itens if t), 'comPedido': [caixa_json(c, u) for c in com_pedido], 'opcoes': opcoes_filtro_caixas(u)})
     c = Caixa(criado_por=u, atualizado_por=u, dono=u, aberta=True, competencia=timezone.localdate().replace(day=1))
     for _ in range(8):  # duas pessoas ao mesmo tempo: o banco recusa o número repetido e tenta o seguinte
         c.numero = proximo_numero_caixa()

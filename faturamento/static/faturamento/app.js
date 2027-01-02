@@ -1929,7 +1929,7 @@ function mudancaPop(e) {
 
 // ---------- Remessa ----------
 // Caixas: arquivo morto. O número vem do sistema (a partir de 2500) e nunca se repete.
-const estadoCaixas = { busca: '' };
+const estadoCaixas = { usuario: null, busca: '', filtros: {} };
 const numCaixa = (n) => String(n).padStart(4, '0');
 const mesCaixa = (m) => m.split('-').reverse().join('-');
 
@@ -2176,33 +2176,57 @@ const lotesCaixa = (c, busca) => {
 
 async function telaRemessa() {
   const s = estadoCaixas;
+  if (s.usuario !== estado.usuario.id) Object.assign(s, { usuario: estado.usuario.id, busca: '', filtros: {} }); // outra pessoa entrou: começa limpo
   $('#conteudo').innerHTML = `<div class="topo"><div><h1>Remessa</h1><p>Caixas do arquivo: ao abrir, a caixa recebe um número único e fica no seu login até você finalizar ou liberar. ${veTodasCaixas() ? 'Você vê as caixas de todos.' : 'Aqui aparecem só as suas.'}</p></div>
       <button class="btn btn-primario" id="cx-nova">Nova caixa</button></div>
     <div class="subabas"><button class="ativa">Caixas</button></div>
-    <div class="cartao"><div class="campo"><input id="cx-busca" type="search" value="${esc(s.busca)}" placeholder="Buscar por número da caixa, convênio, lote, protocolo ou mês (12-2026)"></div><div id="cx-lista"></div></div>`;
+    <div class="cartao"><div class="campo"><input id="cx-busca" type="search" value="${esc(s.busca)}" placeholder="Buscar por número da caixa, convênio, lote, protocolo ou mês (12-2026)"></div>
+      <div class="cx-filtros" id="cx-filtros">
+        <label>Criada de<input type="date" name="de"></label><label>até<input type="date" name="ate"></label>
+        ${veTodasCaixas() ? '<label>Faturista<select name="pessoa"></select></label>' : ''}
+        <label>Convênio<select name="convenio"></select></label><label>Unidade<select name="unidade"></select></label>
+        <label>Situação<select name="situacao"></select></label>
+        <button type="button" class="link-faq oculto" id="cx-limpar">limpar filtros</button></div>
+      <p class="apagado" id="cx-resumo"></p><div id="cx-lista"></div></div>`;
   $('.subabas').insertAdjacentHTML('afterend', '<div id="cx-pedidos"></div>');
   let lista = [];
   let vez = 0;
+  const campo = (n) => $(`#cx-filtros [name=${n}]`);
+  const opcoes = (n, todos, itens) => { const el = campo(n); if (el) { el.innerHTML = `<option value="">${todos}</option>${itens.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('')}`; el.value = s.filtros[n] || ''; } };
+  ['de', 'ate'].forEach((n) => { campo(n).value = s.filtros[n] || ''; });
+  opcoes('convenio', 'Todos', estado.convenios.filter((x) => x.ativo).map((x) => [x.id, x.nome]));
+  opcoes('situacao', 'Todas', [['finalizada', 'Finalizadas'], ['aberta', 'Em preenchimento'], ...(veTodasCaixas() ? [['pedido', 'Com pedido para editar']] : [])]);
   const carregar = async () => {
     const minha = ++vez;
-    const r = await api(`/api/caixas?busca=${encodeURIComponent(s.busca)}`);
+    const filtrando = Object.values(s.filtros).some(Boolean);
+    const r = await api(`/api/caixas?${qs({ busca: s.busca, ...s.filtros })}`);
     const caixa = $('#cx-lista');
     if (minha !== vez || !caixa) return;
     lista = r.caixas;
-    if (!s.busca) $('#cx-pedidos').innerHTML = pedidosCaixa(lista);
+    $('#cx-pedidos').innerHTML = pedidosCaixa(r.comPedido);
+    opcoes('pessoa', 'Todos', r.opcoes.pessoas.map((p) => [p.id, p.nome]));
+    opcoes('unidade', 'Todas', r.opcoes.unidades.map((x) => [x, x]));
+    $('#cx-limpar').classList.toggle('oculto', !filtrando);
+    $('#cx-resumo').textContent = r.total ? `${r.total} caixa(s) · ${r.lotes} lote(s) e protocolo(s)` : '';
     caixa.innerHTML = lista.length ? `<div class="tabela-caixa"><table><thead><tr><th>Caixa</th><th>Convênios</th><th>Mês</th><th>Unidade</th><th>Lotes e protocolos</th><th>Criada</th><th></th></tr></thead><tbody>
       ${lista.map((c) => `<tr data-cx="${c.id}" class="${c.cancelada ? 'cx-cancelada' : ''}"><td><b>${numCaixa(c.numero)}</b> ${situacaoCaixa(c)}</td><td>${esc(nomesCaixa(c)) || '<span class="apagado">em preenchimento</span>'}</td><td>${mesCaixa(c.competencia)}</td><td>${esc(c.unidades.join(' / '))}</td>
         <td>${c.itens.length ? `<span title="${esc(c.itens.join(', '))}">${c.itens.length} · ${lotesCaixa(c, s.busca)}${c.itens.length > 3 ? '…' : ''}</span>` : '<span class="apagado">em branco</span>'}</td>
         <td><small>${dataHora(c.criadoEm)}${c.fechadaPor ? `<br>Fechada por <b>${esc(c.fechadaPor)}</b>${c.fechadaEm ? `<br>em ${dataHora(c.fechadaEm)}` : ''}` : c.criadoPor ? `<br>${esc(c.criadoPor)}` : ''}</small></td>
         <td>${botoesCaixa(c)}</td></tr>`).join('')}</tbody></table></div>
-      ${r.total > lista.length ? `<p class="apagado">Mostrando ${lista.length} de ${r.total}. Use a busca para achar as outras.</p>` : ''}`
-      : `<div class="vazio">${s.busca ? (veTodasCaixas() ? 'Nenhuma caixa encontrada.' : 'Nenhuma caixa sua com essa busca. Para saber de outra caixa, fale com a coordenação.') : (veTodasCaixas() ? 'Nenhuma caixa ainda.' : 'Você ainda não tem caixa. Clique em Nova caixa.')}</div>`;
+      ${r.total > lista.length ? `<p class="apagado">Mostrando ${lista.length} de ${r.total}. Use a busca ou os filtros para achar as outras.</p>` : ''}`
+      : `<div class="vazio">${s.busca || filtrando ? (veTodasCaixas() ? 'Nenhuma caixa encontrada.' : 'Nenhuma caixa sua com essa busca. Para saber de outra caixa, fale com a coordenação.') : (veTodasCaixas() ? 'Nenhuma caixa ainda.' : 'Você ainda não tem caixa. Clique em Nova caixa.')}</div>`;
   };
   $('#cx-nova').addEventListener('click', tentar(async () => {
     const b = $('#cx-nova');
     b.disabled = true;
     try { formCaixa(await api('/api/caixas', { method: 'POST', corpo: {} }), carregar); } finally { b.disabled = false; }
   }));
+  $('#cx-filtros').addEventListener('change', tentar(async (e) => {
+    s.filtros[e.target.name] = e.target.value;
+    if (s.filtros.de && s.filtros.ate && s.filtros.de > s.filtros.ate) throw new Error('A data inicial está depois da final.');
+    await carregar();
+  }));
+  $('#cx-limpar').addEventListener('click', tentar(async () => { s.filtros = {}; $$('input,select', $('#cx-filtros')).forEach((x) => { x.value = ''; }); await carregar(); }));
   let espera;
   $('#cx-busca').addEventListener('input', (e) => { s.busca = e.target.value.trim(); clearTimeout(espera); espera = setTimeout(tentar(carregar), 300); });
   $('#cx-lista').addEventListener('click', tentar(async (e) => {

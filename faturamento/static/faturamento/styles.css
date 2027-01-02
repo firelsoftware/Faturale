@@ -921,6 +921,10 @@ p.pt-pendente { display: block; padding: 8px 10px; font-size: 13.5px; }
 .cm-campo input { width: 100%; padding-right: 26px; }
 .cm-campo input::-webkit-calendar-picker-indicator { display: none !important; }
 .cm-tira { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border: 0; background: none; cursor: pointer; color: var(--texto-2); font-size: 16px; padding: 4px; }
+.cx-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 12px; }
+.cx-filtros label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--texto-2); flex: 1 1 140px; max-width: 220px; }
+.cx-filtros input, .cx-filtros select { width: 100%; padding: 8px 10px; border: 1px solid var(--borda); border-radius: 10px; font: inherit; font-size: 14px; font-weight: 400; background: #fff; color: inherit; }
+#cx-resumo { font-size: 13px; margin: 0 0 10px; }
 .cx-segurar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; background: var(--azul-suave); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; }
 .cx-segurar label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .cx-segurar input { width: auto; }

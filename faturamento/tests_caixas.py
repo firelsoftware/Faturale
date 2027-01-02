@@ -249,6 +249,31 @@ class CaixasTests(TestCase):
             self.assertEqual(self.lista()[0]['dono'], 'Ana')
         self.assertEqual(self.acao(a, 'finalizar', itens='78').json()['fechadaPor'], 'Ana')  # editar não troca quem fechou
 
+    def test_filtros(self):
+        a = self.pronta(itens='1 2', unidades=['ISOB'])
+        b = self.pronta(itens='3', convenioIds=[self.d.id], unidades=['HOB', 'HOG'])
+        Caixa.objects.filter(pk=a['id']).update(criado_em=timezone.now() - timedelta(days=10), unidade='ISOB,')
+        self.acao(a, 'pedir', motivo='trocar')
+        self.como(self.bia)
+        c = self.abrir()
+        self.como(self.thalita)
+        ver = lambda **f: self.client.get('/api/caixas', f).json()
+        nums = lambda **f: sorted(x['numero'] for x in ver(**f)['caixas'])
+        ontem, hoje = (timezone.localdate() - timedelta(days=1)).isoformat(), timezone.localdate().isoformat()
+        casos = [({'de': ontem}, [b, c]), ({'ate': ontem}, [a]), ({'de': hoje, 'ate': hoje}, [b, c]), ({'convenio': self.d.id}, [b]),
+                 ({'unidade': 'HOB'}, [b, c]), ({'unidade': 'ISOB'}, [a]), ({'unidade': 'HOG'}, [b]), ({'unidade': '.*'}, []),
+                 ({'situacao': 'aberta'}, [c]), ({'situacao': 'finalizada'}, [a, b]), ({'situacao': 'pedido'}, [a]),
+                 ({'pessoa': self.ana.id}, [a, b]), ({'pessoa': self.bia.id}, [c]), ({'pessoa': self.ana.id, 'de': ontem}, [b]),
+                 ({'de': 'x', 'convenio': 'x', 'pessoa': '²'}, [a, b, c]), ({'busca': '3', 'situacao': 'finalizada'}, [b])]
+        for f, esperado in casos:
+            self.assertEqual(nums(**f), sorted(x['numero'] for x in esperado), f)
+        r = ver(unidade='HOG')
+        self.assertEqual((r['total'], r['lotes'], [x['numero'] for x in r['comPedido']]), (1, 1, [a['numero']]))  # pedido não some com filtro
+        self.assertEqual(([p['nome'] for p in r['opcoes']['pessoas']], r['opcoes']['unidades']), (['Ana', 'Bia'], ['HOB', 'HOG', 'ISOB']))
+        self.como(self.bia)  # quem não vê todas: filtro de pessoa não abre nada nem mostra nomes
+        r = ver(pessoa=self.ana.id)
+        self.assertEqual(([x['numero'] for x in r['caixas']], r['opcoes']['pessoas'], r['comPedido']), ([c['numero']], [], []))
+
     def test_unidade_sem_pontuacao_sobrando(self):
         for digitado, fica in (('hob,', 'HOB'), ('HOB/', 'HOB'), ('hob/isob', 'HOB / ISOB'), (' , ', 'HOB')):
             self.assertEqual(self.pronta(unidade=digitado)['unidade'], fica)
