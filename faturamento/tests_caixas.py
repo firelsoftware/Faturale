@@ -111,7 +111,7 @@ class CaixasTests(TestCase):
     def test_editar_finalizada_so_com_autorizacao(self):
         a = self.pronta(itens='1')
         self.assertFalse(self.lista()[0]['podeEditar'])
-        for u in (self.ana, self.ti, self.larissa):
+        for u in (self.ana, self.bia, self.larissa):
             self.como(u)
             for acao in ('abrir', 'manter', 'guardar', 'finalizar'):
                 self.assertEqual(self.acao(a, acao, itens='9').status_code, 403, (u, acao))
@@ -123,7 +123,7 @@ class CaixasTests(TestCase):
         self.assertEqual(self.acao(a, 'pedir', motivo='de novo').status_code, 400)
         self.assertEqual(self.acao(a, 'abrir').status_code, 403)
         p = Caixa.objects.get().pedidos_edicao.get()
-        for u in (self.ana, self.ti, self.larissa):  # nem quem pediu, nem TI, nem supervisão
+        for u in (self.ana, self.bia, self.larissa):  # nem quem pediu, nem colega, nem supervisão
             self.como(u)
             self.assertEqual(self.acao(a, 'autorizar', pedido=p.id).status_code, 403)
             self.assertFalse([c for c in self.lista() if c['pedidos']])
@@ -158,6 +158,21 @@ class CaixasTests(TestCase):
         self.assertEqual(self.acao(a, 'abrir').status_code, 200)
         self.assertEqual(self.acao(a, 'finalizar', unidade='ISOB').json()['unidade'], 'ISOB')
 
+    def test_dev_tem_o_mesmo_poder_da_coordenacao(self):
+        a = self.pronta(itens='1 2')  # da Ana
+        self.acao(a, 'pedir', motivo='trocar lote')
+        self.como(self.ti)
+        vista = self.lista()[0]
+        self.assertEqual((vista['podeEditar'], vista['podeRetirar'], len(vista['pedidos'])), (True, True, 1))
+        self.assertEqual(self.acao(a, 'autorizar', pedido=vista['pedidos'][0]['id']).status_code, 200)
+        self.assertEqual(self.acao(a, 'retirar', itens=['1']).json()['itens'], ['2'])
+        self.assertEqual(self.acao(a, 'abrir').status_code, 200)
+        self.assertEqual(self.acao(a, 'finalizar', itens='2 3').json()['itens'], ['2', '3'])
+        self.como(self.ana)  # a autorização dada pelo Dev vale
+        self.assertEqual(self.acao(a, 'abrir').status_code, 200)
+        self.como(self.ti)  # com outra pessoa mexendo, nem o Dev entra
+        self.assertEqual(self.acao(a, 'abrir').status_code, 409)
+
     def test_editar_finalizada(self):
         a = self.pronta(itens='1 2')
         self.autorizar(a)
@@ -185,7 +200,7 @@ class CaixasTests(TestCase):
     def test_so_a_coordenacao_retira_lotes(self):
         a = self.abrir()  # caixa segurada por alguém que saiu
         self.acao(a, 'guardar', segurar=True, convenioIds=[self.d.id], itens='1 2 3')
-        for u in (self.ana, self.bia, self.ti, self.larissa):
+        for u in (self.ana, self.bia, self.larissa):
             self.como(u)
             self.assertFalse([c for c in self.lista() if c['podeRetirar']])
             self.assertEqual(self.acao(a, 'retirar', itens=['1']).status_code, 403)

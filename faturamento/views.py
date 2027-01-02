@@ -2357,8 +2357,8 @@ CAIXA_MINUTOS = 30  # sem sinal da tela por esse tempo (computador desligado, po
 
 
 def autoriza_edicao_caixa(u):
-    """Só a coordenação autoriza a edição de caixa finalizada (e edita sem pedir)."""
-    return u.perfil == 'coordenadora'
+    """A coordenação e o Dev (TI) autorizam a edição de caixa finalizada, editam sem pedir e retiram lotes."""
+    return u.perfil in ('ti', 'coordenadora')
 
 
 def ve_quem_fechou_caixa(u):
